@@ -68,17 +68,17 @@ async function fixture(t, { stripCapability = false, corruptMetadata = false } =
   const admission = { appId: app.id, policyEpoch: publication.policyEpoch,
     target: { revision: publication.target.revision, digest: publication.target.digest, profile: publication.target.profile },
     capabilities: { wasm: true, workers: 'self', connectSrc: ['https://tiles.openfreemap.org', 'https://s3.amazonaws.com/elevation-tiles-prod/'], imgSrc: ['https://tiles.maps.eox.at'] } };
-  async function restart(admissions) {
+  async function restart(admissions, schema = 'soty.app-execution-policy.v1') {
     runtime.stop(); service.close();
-    service = createAppsService({ ...config, runtimeExecutionPolicy: { schema: 'soty.app-execution-policy.v1', admissions } });
+    service = createAppsService({ ...config, runtimeExecutionPolicy: { schema, admissions } });
     runtime = startRuntime(); runtime.start();
     await until(() => runtime.status().connected && call('apps.list').apps[0].state === 'ready');
   }
-  const get = () => new Promise((done, reject) => {
-    const req = request({ hostname: '127.0.0.1', port, path: '/', headers: { Host: new URL(domain.origin).host } }, res => {
+  const get = (headers = {}) => new Promise((done, reject) => {
+    const req = request({ hostname: '127.0.0.1', port, path: '/', headers: { Host: new URL(domain.origin).host, ...headers } }, res => {
       const chunks = []; res.on('data', chunk => chunks.push(chunk)); res.on('error', reject);
       res.on('end', () => { const policies = []; for (let i = 0; i < res.rawHeaders.length; i += 2) if (res.rawHeaders[i].toLowerCase() === 'content-security-policy') policies.push(res.rawHeaders[i + 1]);
-        done({ status: res.statusCode, policies, body: Buffer.concat(chunks).toString() }); });
+        done({ status: res.statusCode, policies, isolation: res.headers['document-isolation-policy'], body: Buffer.concat(chunks).toString() }); });
     }); req.once('error', reject); req.setTimeout(5000, () => req.destroy(new Error('fixture_http_timeout'))); req.end();
   });
   return { get, restart, admission, setSourcePolicy: value => { sourcePolicy = value; }, upstreamCalls: () => upstreamCalls };
@@ -108,6 +108,36 @@ test('old connector remains available without opt-in but cannot silently drop CS
   const count = f.upstreamCalls(), refused = await f.get();
   assert.equal(refused.status, 503); assert.match(refused.body, /app_execution_policy_unavailable/u);
   assert.equal(f.upstreamCalls(), count, 'no source dispatch before preservation capability');
+});
+
+test('relay emits fixed isolation only for the exact approved v2 target', { timeout: 30_000 }, async t => {
+  const f = await fixture(t), v2 = 'soty.app-execution-policy.v2';
+  const admission = structuredClone(f.admission);
+  admission.capabilities.isolateDocument = true;
+  assert.equal((await f.get()).isolation, undefined);
+  await f.restart([f.admission]);
+  assert.equal((await f.get()).isolation, undefined);
+  for (const mutate of [
+    a => { a.appId = 'app-' + '0'.repeat(32); }, a => { a.policyEpoch++; },
+    a => { a.target.revision++; }, a => { a.target.digest = '0'.repeat(64); }
+  ]) {
+    const changed = structuredClone(admission); mutate(changed); await f.restart([changed], v2);
+    const result = await f.get();
+    assert.equal(result.status, 200); assert.equal(result.isolation, undefined);
+    assert.doesNotMatch(result.policies[0], /wasm-unsafe-eval/);
+  }
+  await f.restart([admission], v2);
+  const exact = await f.get();
+  assert.equal(exact.status, 200); assert.equal(exact.isolation, 'isolate-and-require-corp');
+  const beforeWorker = f.upstreamCalls();
+  const persistent = await f.get({ 'sec-fetch-dest': 'serviceworker', 'service-worker': 'script' });
+  assert.equal(persistent.status, 403);
+  assert.equal(f.upstreamCalls(), beforeWorker);
+  assert.equal(persistent.isolation, undefined);
+  assert.equal(exact.policies.length, 2); assert.match(exact.policies[0], /worker-src 'self'/);
+  assert.match(exact.policies[0], /'wasm-unsafe-eval'/);
+  await f.restart([], v2);
+  assert.equal((await f.get()).isolation, undefined);
 });
 
 test('invalid source CSP metadata fails closed before a permissive policy or source body is exposed', { timeout: 20_000 }, async t => {

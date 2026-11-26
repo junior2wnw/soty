@@ -4,6 +4,7 @@ import { validDnsHostname } from './domain-policy.mjs';
 import { supportedRuntimeProfile } from './schema.mjs';
 
 const SCHEMA = 'soty.app-execution-policy.v1';
+const ISOLATION_SCHEMA = 'soty.app-execution-policy.v2';
 const registries = new WeakMap();
 const fail = () => { throw new AppsError('app_execution_policy_invalid', 503); };
 const check = value => { if (!value) fail(); };
@@ -63,19 +64,29 @@ const key = value => JSON.stringify([value.appId, value.policyEpoch, value.targe
 /** Host-owned immutable input. No request, identity, connector or Source grant. */
 export function captureRuntimeExecutionPolicy(input = { schema: SCHEMA, admissions: [] }) {
   try {
-    const value = fields(input, ['schema', 'admissions']); check(value.schema === SCHEMA);
+    const value = fields(input, ['schema', 'admissions']);
+    check(value.schema === SCHEMA || value.schema === ISOLATION_SCHEMA);
     const index = new Map();
     const admissions = array(value.admissions, 128, item => {
       const entry = fields(item, ['appId', 'policyEpoch', 'target', 'capabilities']);
       const binding = scope({ appId: entry.appId, policyEpoch: entry.policyEpoch, target: entry.target });
-      const capabilities = fields(entry.capabilities, ['wasm', 'workers', 'connectSrc', 'imgSrc']);
+      const capsFields = ['wasm', 'workers', 'connectSrc', 'imgSrc'];
+      const hasIsolation = value.schema === ISOLATION_SCHEMA && Object.hasOwn(entry.capabilities, 'isolateDocument');
+      if (hasIsolation) capsFields.push('isolateDocument');
+      const capabilities = fields(entry.capabilities, capsFields);
       check(typeof capabilities.wasm === 'boolean' && ['none', 'self'].includes(capabilities.workers));
+      if (hasIsolation) {
+        check(typeof capabilities.isolateDocument === 'boolean');
+        if (capabilities.isolateDocument) check(capabilities.wasm && capabilities.workers === 'self'
+          && binding.target.profile === 'soty.relay-restricted.v1');
+      }
       const captured = Object.freeze({ wasm: capabilities.wasm, workers: capabilities.workers,
-        connectSrc: sources(capabilities.connectSrc), imgSrc: sources(capabilities.imgSrc) });
+        connectSrc: sources(capabilities.connectSrc), imgSrc: sources(capabilities.imgSrc),
+        ...(hasIsolation ? { isolateDocument: capabilities.isolateDocument } : {}) });
       const identity = key(binding); check(!index.has(identity)); index.set(identity, captured);
       return Object.freeze({ ...binding, capabilities: captured });
     });
-    const registry = Object.freeze({ schema: SCHEMA, admissions }); registries.set(registry, index); return registry;
+    const registry = Object.freeze({ schema: value.schema, admissions }); registries.set(registry, index); return registry;
   } catch { fail(); }
 }
 

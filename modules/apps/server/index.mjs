@@ -1618,6 +1618,9 @@ export function createAppsService({ dataDir = 'data', databasePath = join(dataDi
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=()');
     res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer'); res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Origin-Agent-Cluster', '?1');
+    // A host-owned admission selects isolation for this verified app target,
+    // including the responses used to create its same-origin workers.
+    if (execution?.isolateDocument === true) res.setHeader('Document-Isolation-Policy', 'isolate-and-require-corp');
     if (new URL(origin).protocol === 'https:') res.setHeader('Strict-Transport-Security', 'max-age=31536000');
   }
   function relaySourcePolicy(frame) {
@@ -1846,6 +1849,11 @@ export function createAppsService({ dataDir = 'data', databasePath = join(dataDi
       :callbackRecord?callbackRecord.session:candidate?candidateFor(req,app)
       :rootWorkspace&&route?.credentialFree?publicFrameSession(req,app):sessionFor(req,app);
     if(selected){assertApps(session.scopedRecord,'app_scoped_context_closed',403);scopedGateway.context(session.scopedRecord);}
+    // Dedicated workers are sufficient for Wasm. A persistent service worker could
+    // otherwise serve the old isolation headers on a new navigation after revocation.
+    if (req.headers['sec-fetch-dest'] === 'serviceworker' || req.headers['service-worker'] === 'script') {
+      assertApps(!executionFor(session.decision)?.isolateDocument, 'app_service_worker_denied', 403);
+    }
     assertApps(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].includes(req.method), 'app_method_denied', 405);
     if (req.headers['idempotency-key'] !== undefined) {
       const key = req.headers['idempotency-key'];

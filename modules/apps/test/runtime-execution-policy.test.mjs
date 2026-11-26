@@ -9,6 +9,20 @@ const admission = () => ({ ...scope(), capabilities: { wasm: true, workers: 'sel
 const policy = (...admissions) => ({ schema: 'soty.app-execution-policy.v1', admissions });
 const invalid = { code: 'app_execution_policy_invalid', status: 503 };
 
+test('document isolation requires an explicit v2 admission with Wasm and same-origin workers on an ordinary target', () => {
+  const item = admission();
+  item.capabilities.isolateDocument = true;
+  const v2 = (...admissions) => ({ schema: 'soty.app-execution-policy.v2', admissions });
+  assert.throws(() => capture(policy(item)), invalid);
+  assert.equal(find(capture(v2(admission())), scope()).isolateDocument, undefined);
+  assert.equal(find(capture(v2(item)), scope()).isolateDocument, true);
+  for (const changes of [{ wasm: false }, { workers: 'none' }, { isolateDocument: 'yes' }]) {
+    assert.throws(() => capture(v2({ ...item, capabilities: { ...item.capabilities, ...changes } })), invalid);
+  }
+  const other = { ...item, target: { ...item.target, profile: 'soty.selected-human-embed.v2' } };
+  assert.throws(() => capture(v2(other)), invalid);
+});
+
 test('absent and empty configuration deny every ordinary target', () => {
   for (const registry of [capture(), capture(policy())]) {
     assert.equal(find(registry, scope()), null); assert(Object.isFrozen(registry)); assert(Object.isFrozen(registry.admissions));

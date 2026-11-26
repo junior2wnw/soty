@@ -90,6 +90,16 @@ test('optional execution policy defaults to the existing RO release directory an
   assert.throws(() => loadUniversalConfiguration({ SOTY_APP_EXECUTION_POLICY_FILE: filename }, options), fails);
 });
 
+test('a v2 document isolation admission survives reading and recapturing the operator snapshot', async t => {
+  const { captureRuntimeExecutionPolicy } = await import('../../modules/apps/server/runtime-execution-policy.mjs');
+  const filename = fixture(t), policy = executionPolicy();
+  policy.schema = 'soty.app-execution-policy.v2';
+  policy.admissions[0].capabilities.isolateDocument = true;
+  writeFileSync(filename, JSON.stringify(policy));
+  const { runtimeExecutionPolicy } = loadUniversalConfiguration({ SOTY_APP_EXECUTION_POLICY_FILE: filename });
+  assert.deepEqual(captureRuntimeExecutionPolicy(runtimeExecutionPolicy), policy);
+});
+
 test('present execution policy is parsed, captured and frozen without network or unrelated environment reads', t => {
   const filename = fixture(t), policy = executionPolicy();
   writeFileSync(filename, JSON.stringify(policy), { mode: 0o600 });
