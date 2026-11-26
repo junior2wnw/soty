@@ -11,9 +11,11 @@ import WebSocket from 'ws';
 import { createAppsService } from '../../modules/apps/server/index.mjs';
 import { LIMITS } from '../../modules/apps/server/protocol.mjs';
 import { createLocalAppsRuntime } from '../agent-modules/local-apps.mjs';
+import { pinPackage } from './south-gates-package-source.mjs';
 
-const [tools, chrome, output, mode] = process.argv.slice(2);
-const { chromium } = createRequire(resolve(tools, 'package.json'))('playwright-core');
+const [tools, chrome, output, mode, packageDirectory] = process.argv.slice(2);
+const packageMode = mode === '--package', verifyPackage = mode === '--verify-package';
+assert.equal(Boolean(packageDirectory), packageMode || verifyPackage, 'Pass a directory with --package or --verify-package');
 const owner = { accountId: 'unreal_stand_owner', deviceId: 'unreal_stand_device' };
 const outsider = { accountId: 'unreal_stand_other', deviceId: 'unreal_stand_other_device' };
 const identity = { linkId: 'unreal_stand_link', hostDeviceId: 'unreal_stand_host', connectorId: 'unreal_stand_connector' };
@@ -22,9 +24,10 @@ const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const token = secret(), servers = [];
 const folder = await mkdtemp(join(tmpdir(), 'soty-unreal-stand-'));
 const wasm = Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]);
-const data = Buffer.alloc(LIMITS.responseBytes + 65536);
+const data = Buffer.alloc(packageMode ? 0 : LIMITS.responseBytes + 65536);
 for (let i = 0; i < data.length; i++) data[i] = (i + (i >>> 16)) % 251;
-const compressed = new Map([['/probe.wasm', brotliCompressSync(wasm)], ['/asset.data', brotliCompressSync(data)]]);
+const compressed = packageMode || verifyPackage ? null
+  : new Map([['/probe.wasm', brotliCompressSync(wasm)], ['/asset.data', brotliCompressSync(data)]]);
 let service, runtime, browser, app, control, act;
 
 async function listen(handler, port = 0) {
@@ -92,7 +95,7 @@ function source(req, res) {
     return res.writeHead(206, { 'Content-Range': 'bytes ' + start + '-' + end + '/' + bytes.length })
       .end(bytes.subarray(start, end + 1));
   }
-  if (req.headers['accept-encoding']?.includes('br')) {
+  if (compressed && req.headers['accept-encoding']?.includes('br')) {
     return res.writeHead(200, { 'Content-Encoding': 'br' }).end(compressed.get(req.url));
   }
   return res.writeHead(200).end(bytes);
@@ -116,13 +119,22 @@ function transfer(origin, path, headers = {}, expectCutoff = false) {
 }
 
 try {
-  const upstream = await listen(source), comparison = await listen(source);
+  const pinned = packageDirectory ? await pinPackage(packageDirectory, folder) : null;
+  const upstream = await listen(pinned?.source ?? source), comparison = packageMode ? null : await listen(source);
   const gateway = await listen((req, res) => {
     if (req.headers.host === 'localhost:' + gateway.address().port) {
-      const urls = [app, control].map(item => act('apps.launch', { appId:item.id }).launchUrl);
+      if (req.url !== '/' || !app) return res.writeHead(404).end();
+      const urls = [app, control].filter(Boolean).map(item => act('apps.launch', { appId:item.id }).launchUrl);
       const frameOrigins = urls.map(url => new URL(url).origin).join(' ');
       res.writeHead(200, { 'Content-Type':'text/html', 'Cache-Control':'no-store', 'Cross-Origin-Opener-Policy':'same-origin',
-        'Content-Security-Policy':"default-src 'self'; frame-src " + frameOrigins });
+        'Content-Security-Policy':"default-src 'self'; " + (packageMode ? "style-src 'unsafe-inline'; " : '') + "frame-src " + frameOrigins });
+      if (packageMode) {
+        res.end('<!doctype html><meta charset="utf-8"><title>Соты · Южные ворота Shipping</title>' +
+          '<body style="margin:0"><iframe title="Южные ворота Shipping" name="app0" class="shipping" ' +
+          'style="position:fixed;inset:0;width:100%;height:100%;border:0" allow="fullscreen" ' +
+          'sandbox="allow-scripts allow-forms allow-same-origin allow-downloads" referrerpolicy="no-referrer" src="' + urls[0] + '"></iframe>');
+        return;
+      }
       res.end('<!doctype html><meta charset="utf-8"><title>Соты · стенд Unreal</title><h1>Соты · стенд Unreal</h1>' +
         urls.map((url, i) => '<h2>' + (i ? 'Контроль' : 'Проверка Unreal') + '</h2><iframe name="app' + i +
           '" width="680" height="110" sandbox="allow-scripts allow-forms allow-same-origin allow-downloads" src="' + url + '"></iframe>').join(''));
@@ -147,78 +159,99 @@ try {
     runtime.start();
     await until(() => runtime.status().connected);
     act = (op,args) => service.execute({ op,args,actor:owner });
-    if (app) await until(() => act('apps.list').apps.filter(item => item.state === 'ready').length === 2);
+    if (app) await until(() => act('apps.list').apps.filter(item => item.state === 'ready').length === (packageMode ? 1 : 2));
   }
 
   await start([]);
   const claim = await runtime.claim();
   act('apps.claim',{ hostDeviceId:identity.hostDeviceId, connectorId:identity.connectorId, claimCode:claim.claimCode });
-  const register = (name, server) => act('apps.register',{ hostDeviceId:identity.hostDeviceId, connectorId:identity.connectorId,
-    name, port:server.address().port }).app;
-  app = register('Unreal runtime',upstream);
-  control = register('Control',comparison);
-  await until(() => act('apps.list').apps.filter(item => item.state === 'ready').length === 2);
+  const register = (name, server, entryPath = '/') => act('apps.register',{ hostDeviceId:identity.hostDeviceId,
+    connectorId:identity.connectorId, name, port:server.address().port, entryPath }).app;
+  app = register('Unreal runtime',upstream,pinned ? '/index.html?blob=0' : '/');
+  if (comparison) control = register('Control',comparison);
+  await until(() => act('apps.list').apps.filter(item => item.state === 'ready').length === (packageMode ? 1 : 2));
   const publication = act('apps.publication.get',{ appId:app.id });
   const admission = { appId:app.id, policyEpoch:publication.policyEpoch,
     target:{ revision:publication.target.revision, digest:publication.target.digest, profile:publication.target.profile },
     capabilities:{ wasm:true, workers:'self', connectSrc:[], imgSrc:[], isolateDocument:true } };
   assert.throws(() => service.execute({ op:'apps.launch', args:{ appId:app.id }, actor:outsider }), /apps_access_denied/u);
-  browser = await chromium.launch({ executablePath:chrome, headless:true });
-  const result = { at:new Date().toISOString(), chrome:browser.version(), localShell:shell, ownerAccess:true, outsiderDenied:true,
-    status:'in-progress', records:[], admittedFixture:admission };
-  for (const [stage, entries] of [['baseline',[]],['approved',[admission]],
-    ['wrong-digest',[{ ...admission, target:{ ...admission.target, digest:'0'.repeat(64) } }]],['revoked',[]]]) {
-    await start(entries);
-    const page = await browser.newPage();
-    try {
-      await page.goto(shell);
-      const runtimeFrame = page.frame({ name:'app0' }), controlFrame = page.frame({ name:'app1' });
-      const read = async frame => {
-        const body = frame.locator('body[data-done=yes]');
-        await body.waitFor({ timeout:10000 });
-        return JSON.parse(await body.innerText());
-      };
-      const [target, comparison] = await Promise.all([read(runtimeFrame),read(controlFrame)]);
-      const enabled = stage === 'approved';
-      assert.equal(await page.evaluate(() => crossOriginIsolated),false);
-      for (const key of ['isolated','wasm','worker','sharedRoundTrip']) {
-        assert.equal(target[key],enabled,stage + ' ' + key);
-        assert.equal(comparison[key],false,stage + ' control ' + key);
-      }
-      if (enabled) {
-        assert.equal(target.workerIsolated,true);
-        assert.equal(target.serviceWorkerDenied,true);
-        const cookie = (await page.context().cookies(runtimeFrame.url())).map(c => c.name + '=' + c.value).join('; ');
-        assert.ok(cookie,'runtime browser session');
-        const origin = new URL(runtimeFrame.url()).origin;
-        const full = await transfer(origin,'/asset.data',{ cookie,'Accept-Encoding':'br' });
-        assert.equal(full.status,200); assert.equal(full.headers['content-encoding'],'br');
-        assert.equal(full.headers.vary,'Accept-Encoding'); assert.equal(full.complete,true);
-        assert.equal(sha(brotliDecompressSync(full.bytes)),sha(data));
-        const start = LIMITS.responseBytes - 32768, end = data.length - 1;
-        const range = await transfer(origin,'/asset.data',{ cookie,'Accept-Encoding':'br',range:'bytes=' + start + '-' + end });
-        assert.equal(range.status,206); assert.equal(range.headers['content-range'],'bytes ' + start + '-' + end + '/' + data.length);
-        assert.equal(range.headers['content-encoding'],undefined); assert.equal(range.complete,true);
-        assert.equal(sha(range.bytes),sha(data.subarray(start,end+1)));
-        const oversized = await transfer(origin,'/asset.data',{ cookie },true);
-        assert.equal(oversized.complete,false);
-        assert.ok(oversized.size > 0 && oversized.size <= LIMITS.responseBytes);
-        result.transport = { rawBytes:data.length, limit:LIMITS.responseBytes, brStatus:full.status, brBytes:full.size, brSha256:sha(full.bytes),
-          decodedSha256:sha(data), rangeStatus:range.status, range:range.headers['content-range'], rangeBytes:range.size, rangeSha256:sha(range.bytes),
-          oversizedCutoffBytes:oversized.size };
-      }
-      result.records.push({ stage, target, control:comparison, parentIsolated:false });
-      if (stage === 'approved') await page.screenshot({ path:output.replace(/\.json$/,'.png') });
-      console.log(JSON.stringify(result.records.at(-1)));
-    } finally { await page.close(); }
-  }
-  result.status = 'passed';
-  await writeFile(output,JSON.stringify(result,null,2)+'\n');
-  if (mode === '--serve') {
-    await browser.close(); browser = undefined;
-    await start([admission]);
+  const registeredOrigin = new URL(act('apps.launch',{ appId:app.id }).launchUrl).origin;
+  const packageReceipt = pinned ? {
+    manifestSha256:pinned.manifestSha256, fileCount:pinned.fileCount, wasm:pinned.wasm,
+    entryPath:'/index.html?blob=0', registeredOrigin
+  } : undefined;
+  if (packageMode) {
+    const admissions = process.env.SOTY_UNREAL_NO_ADMISSION === '1' ? [] : [admission];
+    await start(admissions);
+    const receipt = { at:new Date().toISOString(), localShell:shell, ...packageReceipt,
+      admission, admissionEnabled:admissions.length === 1, scope:'local package, live game not asserted' };
+    await writeFile(output, JSON.stringify(receipt,null,2)+'\n');
+    console.log(JSON.stringify(receipt,null,2));
     console.log('STAND ' + shell);
     await new Promise(done => { process.once('SIGINT',done); process.once('SIGTERM',done); });
+  } else {
+    const { chromium } = createRequire(resolve(tools, 'package.json'))('playwright-core');
+    browser = await chromium.launch({ executablePath:chrome, headless:true });
+    const result = { at:new Date().toISOString(), chrome:browser.version(), localShell:shell, ownerAccess:true, outsiderDenied:true,
+      status:'in-progress', records:[], admittedFixture:admission, package:packageReceipt };
+    for (const [stage, entries] of [['baseline',[]],['approved',[admission]],
+      ['wrong-digest',[{ ...admission, target:{ ...admission.target, digest:'0'.repeat(64) } }]],['revoked',[]]]) {
+      await start(entries);
+      const page = await browser.newPage();
+      try {
+        await page.goto(shell);
+        const runtimeFrame = page.frame({ name:'app0' }), controlFrame = page.frame({ name:'app1' });
+        const read = async frame => {
+          const body = frame.locator('body[data-done=yes]');
+          await body.waitFor({ timeout:10000 });
+          return JSON.parse(await body.innerText());
+        };
+        const [target, comparison] = await Promise.all([read(runtimeFrame),read(controlFrame)]);
+        if (verifyPackage) assert.equal(new URL(runtimeFrame.url()).pathname + new URL(runtimeFrame.url()).search, '/index.html?blob=0');
+        const enabled = stage === 'approved';
+        assert.equal(await page.evaluate(() => crossOriginIsolated),false);
+        for (const key of ['isolated','wasm','worker','sharedRoundTrip']) {
+          assert.equal(target[key],enabled,stage + ' ' + key);
+          assert.equal(comparison[key],false,stage + ' control ' + key);
+        }
+        if (enabled) {
+          assert.equal(target.workerIsolated,true);
+          assert.equal(target.serviceWorkerDenied,true);
+          const cookie = (await page.context().cookies(runtimeFrame.url())).map(c => c.name + '=' + c.value).join('; ');
+          assert.ok(cookie,'runtime browser session');
+          const origin = new URL(runtimeFrame.url()).origin;
+          const full = await transfer(origin,'/asset.data',{ cookie,'Accept-Encoding':'br' });
+          assert.equal(full.status,200); assert.equal(full.headers['content-encoding'],'br');
+          assert.equal(full.headers.vary,'Accept-Encoding'); assert.equal(full.complete,true);
+          assert.equal(sha(brotliDecompressSync(full.bytes)),sha(data));
+          const start = LIMITS.responseBytes - 32768, end = data.length - 1;
+          const range = await transfer(origin,'/asset.data',{ cookie,'Accept-Encoding':'br',range:'bytes=' + start + '-' + end });
+          assert.equal(range.status,206); assert.equal(range.headers['content-range'],'bytes ' + start + '-' + end + '/' + data.length);
+          assert.equal(range.headers['content-encoding'],undefined); assert.equal(range.complete,true);
+          assert.equal(sha(range.bytes),sha(data.subarray(start,end+1)));
+          const oversized = await transfer(origin,'/asset.data',{ cookie },true);
+          if (verifyPackage) assert.equal(oversized.status,413);
+          else {
+            assert.equal(oversized.complete,false);
+            assert.ok(oversized.size > 0 && oversized.size <= LIMITS.responseBytes);
+          }
+          result.transport = { rawBytes:data.length, limit:LIMITS.responseBytes, brStatus:full.status, brBytes:full.size, brSha256:sha(full.bytes),
+            decodedSha256:sha(data), rangeStatus:range.status, range:range.headers['content-range'], rangeBytes:range.size, rangeSha256:sha(range.bytes),
+            oversizedStatus:oversized.status, oversizedCutoffBytes:oversized.size };
+        }
+        result.records.push({ stage, target, control:comparison, parentIsolated:false });
+        if (stage === 'approved') await page.screenshot({ path:output.replace(/\.json$/,'.png') });
+        console.log(JSON.stringify(result.records.at(-1)));
+      } finally { await page.close(); }
+    }
+    result.status = 'passed';
+    await writeFile(output,JSON.stringify(result,null,2)+'\n');
+    if (mode === '--serve') {
+      await browser.close(); browser = undefined;
+      await start([admission]);
+      console.log('STAND ' + shell);
+      await new Promise(done => { process.once('SIGINT',done); process.once('SIGTERM',done); });
+    }
   }
 } finally {
   await browser?.close(); runtime?.stop(); service?.close();
