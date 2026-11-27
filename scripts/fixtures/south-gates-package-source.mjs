@@ -110,7 +110,9 @@ export async function pinPackage(directory, scratch) {
   async function handle(req, res) {
     if (!['GET', 'HEAD'].includes(req.method)) return res.writeHead(405, { Allow: 'GET, HEAD' }).end();
     const url = new URL(req.url, 'http://localhost');
-    const route = decodeURIComponent(url.pathname);
+    // Unreal joins its project root and IoStore paths with one extra slash.
+    const pak = /^\/SouthGates\/\/Content\/Paks\/([\w.-]+\.(?:utoc|ucas|pak))$/.exec(url.pathname);
+    const route = pak ? '/SouthGates/Content/Paks/' + pak[1] : decodeURIComponent(url.pathname);
     const file = files.get(route);
     if (!file || route.endsWith('.br')) return res.writeHead(404).end();
     const rawSize = Number(file.stat.size);
