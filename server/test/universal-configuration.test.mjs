@@ -100,6 +100,21 @@ test('a v2 document isolation admission survives reading and recapturing the ope
   assert.deepEqual(captureRuntimeExecutionPolicy(runtimeExecutionPolicy), policy);
 });
 
+test('a separately staged v2 snapshot preserves the original v1 file for the old reader', t => {
+  const original = fixture(t), candidate = original + '.v2';
+  const v1 = executionPolicy(), v2 = executionPolicy();
+  v2.schema = 'soty.app-execution-policy.v2';
+  v2.admissions[0].capabilities.isolateDocument = true;
+  writeFileSync(original, JSON.stringify(v1));
+  const options = { executionPolicyDefaultFile: original, executionPolicyV2File: candidate };
+  assert.deepEqual(loadUniversalConfiguration({}, options).runtimeExecutionPolicy, v1);
+  writeFileSync(candidate, JSON.stringify(v2));
+  assert.deepEqual(loadUniversalConfiguration({}, options).runtimeExecutionPolicy, v2);
+  writeFileSync(candidate, JSON.stringify(v1));
+  assert.throws(() => loadUniversalConfiguration({}, options), fails);
+  assert.deepEqual(loadUniversalConfiguration({ SOTY_APP_EXECUTION_POLICY_FILE: original }, options).runtimeExecutionPolicy, v1);
+});
+
 test('present execution policy is parsed, captured and frozen without network or unrelated environment reads', t => {
   const filename = fixture(t), policy = executionPolicy();
   writeFileSync(filename, JSON.stringify(policy), { mode: 0o600 });
