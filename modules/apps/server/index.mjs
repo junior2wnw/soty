@@ -48,6 +48,7 @@ import { SELF_IP_PROFILE, ENDPOINT_SCHEMA, SELF_ADDRESSES_SCHEMA, targetFromRow,
 import { createEndpointRegistration } from './endpoint-registration.mjs';
 import {appAuthenticationCapability,appAuthenticationStatus} from './authentication.mjs';
 import { captureRuntimeExecutionPolicy, findRuntimeExecutionCapabilities } from './runtime-execution-policy.mjs';
+import { captureLocalRangeAsset, localRangeRequest, readLocalRange } from './local-range-asset.mjs';
 
 export const operations = new Set(['apps.devices', 'apps.claim', 'apps.list', 'apps.catalog', 'apps.register', 'apps.update', 'apps.revoke', 'apps.launch', 'apps.session.renew', 'apps.session.confirm', 'apps.session.context', 'apps.session.close', 'apps.relay.identity', 'apps.relay.identity.close', 'apps.scoped.close', 'apps.entry.get', 'apps.inspect', 'apps.authentication.get', 'apps.source.promote', 'apps.source.history', ...domainOperations, ...publicationOperations, ...savedOperations, ...discussionOperations, ...directoryOperations]);
 export function appIdForCreationJob(jobId) {
@@ -65,8 +66,15 @@ export function createAppsService({ dataDir = 'data', databasePath = join(dataDi
   readCommunityAuthority, discussionLimits, webSocketLiveness, authenticateConnector = async () => false, connectorCurrent = () => false, onHeartbeat = () => {}, now = Date.now, blockedPorts = [], connectorAuthCheckMs = 10_000, accessAuditMs = 10_000,
   allowScopedEmbedMigration = false, allowSelectedResourceMigration = false, allowAudienceMigration = false, allowCoverMigration = false, allowSelfIpTargets = false, allowFrameContinuityMigration = false,
   coverDecoder, coverLimits, scopedEmbedProfiles = [], withHumanSubjectAuthority, signSourceAuthority, signRelayIdentity, relayIdentityIssuer,
-  identitySignTimeoutMs = 8000, readAppGuide, onChange = () => {}, onRuntimeRequest = () => {}, invitationAccess,checkWidgetLaunch,checkWidgetRuntime,resolveWidgetRuntime,runtimeExecutionPolicy } = {}) {
+  identitySignTimeoutMs = 8000, readAppGuide, onChange = () => {}, onRuntimeRequest = () => {}, invitationAccess,checkWidgetLaunch,checkWidgetRuntime,resolveWidgetRuntime,runtimeExecutionPolicy,localRangeAsset } = {}) {
   const executionPolicy = captureRuntimeExecutionPolicy(runtimeExecutionPolicy);
+  let rangeAsset = null;
+  try {
+    rangeAsset = captureLocalRangeAsset(localRangeAsset);
+  } catch {
+    process.emitWarning('The optional read-only Range source could not be verified. Ordinary relay remains available.',
+      {code:'SOTY_LOCAL_RANGE_UNAVAILABLE'});
+  }
   const executionFor = decision => findRuntimeExecutionCapabilities(executionPolicy, {
     appId: decision.appId, policyEpoch: decision.policyEpoch,
     target: { revision: decision.targetRevision, digest: decision.targetDigest, profile: decision.profile },
@@ -667,7 +675,7 @@ export function createAppsService({ dataDir = 'data', databasePath = join(dataDi
     if (stream.channel.streams.get(stream.id) === stream) stream.channel.streams.delete(stream.id);
     for (const pending of stream.pending.values()) { clearTimeout(pending.timer); pending.reject(new AppsError(error, 502)); }
     stream.pending.clear();
-    if (notify) send(stream.channel, { type: 'cancel', id: stream.id, error });
+    if (notify && !stream.localRange) send(stream.channel, { type: 'cancel', id: stream.id, error });
     if (stream.kind === 'ws') { if (error === 'app_stream_complete') stream.socket.end(); else stream.socket.destroy(); }
     else if (!stream.res.writableEnded) {
       if (!stream.res.headersSent) respondAppFailure(stream.req, stream.res, error === 'app_access_revoked' ? 403
@@ -1877,8 +1885,31 @@ export function createAppsService({ dataDir = 'data', databasePath = join(dataDi
     if(candidate){stream.candidateApp=app;stream.bootCandidateSession=session;}
     res.once('close', () => closeStream(stream, 'app_client_closed'));
     try {
-      assertApps(selected || !executionFor(stream.session.decision) || stream.channel.relayResponseCsp === true,
+      const execution = executionFor(stream.session.decision);
+      assertApps(selected || !execution || stream.channel.relayResponseCsp === true,
         'app_execution_policy_unavailable', 503);
+      const range = rangeAsset && !identityRequested && req.headers['idempotency-key'] === undefined
+        && execution?.isolateDocument && localRangeRequest(rangeAsset, stream.session.decision, req, path);
+      if (range) {
+        stream.localRange = true;
+        await readLocalRange(rangeAsset, range, () => {
+          const decision = checkStream(stream);
+          setPolicy(res, app.appHost.origin, false, false, null, executionFor(decision));
+          clearTimeout(stream.timer);
+          stream.timer = setTimeout(() => closeStream(stream, 'app_idle_timeout'), LIMITS.idleMs);
+          stream.timer.unref();
+          res.writeHead(206, {'Content-Type':'application/octet-stream','Accept-Ranges':'bytes',
+            'Content-Length':range.end-range.start+1,'Content-Range':`bytes ${range.start}-${range.end}/${rangeAsset.bytes}`});
+        }, async chunk => {
+          checkStream(stream);
+          stream.timer.refresh();
+          await writeChunk(res, chunk);
+        });
+        checkStream(stream);
+        res.end();
+        closeStream(stream, 'app_stream_complete', false);
+        return;
+      }
       const headers = cleanHeaders(req.headers, selected ? 'request' : 'ordinary-request');
       if (selected && req.headers.origin) headers.origin = req.headers.origin;
       let identityWitness;

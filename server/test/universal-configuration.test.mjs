@@ -20,6 +20,18 @@ function fixture(t) {
   t.after(() => { assert.equal(dirname(resolve(folder)), resolve(tmpdir())); assert.match(basename(folder), /^soty-universal-config-/); rmSync(folder, { recursive: true, force: true }); });
   return join(folder, 'synthetic-private.json');
 }
+test('optional local Range configuration uses only a content-addressed file under its read-only directory', t => {
+  const localRangeConfigFile = fixture(t), sha256 = 'a'.repeat(64);
+  const asset = {appId:'app-'+'b'.repeat(32), policyEpoch:9,
+    target:{revision:7,digest:'c'.repeat(64),profile:'soty.relay-restricted.v1'},
+    path:'/project/test.ucas',bytes:400,sha256};
+  assert.deepEqual(loadUniversalConfiguration({}, {localRangeConfigFile}), {});
+  writeFileSync(localRangeConfigFile, JSON.stringify({schema:'soty.app-local-range.v1',...asset}));
+  assert.deepEqual(loadUniversalConfiguration({}, {localRangeConfigFile}), {localRangeAsset:{...asset,
+    file:join(dirname(localRangeConfigFile),'range-assets',sha256+'.ucas')}});
+  writeFileSync(localRangeConfigFile, JSON.stringify({schema:'soty.app-local-range.v1',...asset,file:'forbidden-input'}));
+  assert.deepEqual(loadUniversalConfiguration({}, {localRangeConfigFile}), {});
+});
 test('human issuance defaults off and compatible fallback never opens new private configuration', () => {
   assert.deepEqual(loadUniversalConfiguration({}), {});
   assert.deepEqual(loadUniversalConfiguration({ SOTY_HUMAN_IDENTITY_ISSUER: issuer, SOTY_HUMAN_IDENTITY_KEYS_FILE: 'not-read', SOTY_HUMAN_IDENTITY_ENABLED: '0' }),

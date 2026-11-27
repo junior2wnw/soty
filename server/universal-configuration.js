@@ -7,6 +7,7 @@ import { captureRuntimeExecutionPolicy } from '../modules/apps/server/runtime-ex
 
 export const runtimeExecutionPolicyPath = '/run/connect-releases/app-execution-policy.json';
 const runtimeExecutionPolicyV2Path = '/run/connect-releases/app-execution-policy.v2.json';
+const runtimeLocalRangePath = '/run/connect-releases/app-local-range.v1.json';
 
 const invalid = () => { throw Object.assign(new Error('universal_configuration_invalid'), { code: 'universal_configuration_invalid' }); };
 const check = value => { if (!value) invalid(); };
@@ -50,11 +51,29 @@ function humanSecrets(filename) {
     renewalLimits: validateHumanIdentityRenewalLimits(value.renewalLimits) };
 }
 
+function readLocalRangeConfiguration(filename) {
+  try {
+    const value = fileValue(filename, 8192, {optional:true,parse:parseContractJson});
+    if (!value) return undefined;
+    const {schema, appId, policyEpoch, target, path: requestPath, bytes, sha256} = value;
+    check(schema === 'soty.app-local-range.v1'
+      && Object.keys(value).sort().join(',') === 'appId,bytes,path,policyEpoch,schema,sha256,target'
+      && typeof sha256 === 'string' && /^[a-f0-9]{64}$/u.test(sha256));
+    return {appId, policyEpoch, target, path:requestPath, bytes, sha256,
+      file:path.join(path.dirname(filename), 'range-assets', sha256 + '.ucas')};
+  } catch {
+    process.emitWarning('Optional local Range configuration is invalid. Ordinary relay remains available.',
+      {code:'SOTY_LOCAL_RANGE_CONFIG_INVALID'});
+    return undefined;
+  }
+}
+
 /** Private process-entry inputs only. No environment enumeration, automatic
  * client registration, secret generation or configuration/status publication. */
 export function loadUniversalConfiguration(env = process.env, { legacyMode = forcedLegacyMode,
   executionPolicyDefaultFile = runtimeExecutionPolicyPath,
-  executionPolicyV2File = executionPolicyDefaultFile === runtimeExecutionPolicyPath ? runtimeExecutionPolicyV2Path : undefined } = {}) {
+  executionPolicyV2File = executionPolicyDefaultFile === runtimeExecutionPolicyPath ? runtimeExecutionPolicyV2Path : undefined,
+  localRangeConfigFile = runtimeLocalRangePath } = {}) {
   try {
     check(typeof legacyMode === 'boolean');
     if (legacyMode || field(env, 'SOTY_UNIVERSAL_APPS_ENABLED') === 'false') return {};
@@ -80,6 +99,7 @@ export function loadUniversalConfiguration(env = process.env, { legacyMode = for
     if (v2 !== undefined) check(v2.schema === 'soty.app-execution-policy.v2');
     const executionPolicy = v2 ?? readPolicy(executionPolicyFile || executionPolicyDefaultFile, !executionPolicyFile);
     const runtimeExecutionPolicy = executionPolicy === undefined ? undefined : captureRuntimeExecutionPolicy(executionPolicy);
+    const localRangeAsset = readLocalRangeConfiguration(localRangeConfigFile);
     return {
       ...(issuer ? { humanIdentity: { enabled: flag === '1', issuer, registryId: 'soty', environmentId: 'production',
         ...(human ? human.profile : {}) } } : {}),
@@ -91,6 +111,7 @@ export function loadUniversalConfiguration(env = process.env, { legacyMode = for
       ...(selectedResourceMigration==='1'?{allowSelectedResourceMigration:true}:{}),
       ...(frameContinuityMigration==='1'?{allowFrameContinuityMigration:true}:{}),
       ...(runtimeExecutionPolicy ? { runtimeExecutionPolicy } : {}),
+      ...(localRangeAsset ? { localRangeAsset } : {}),
     };
   } catch { invalid(); }
 }
