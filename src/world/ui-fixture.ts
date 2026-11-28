@@ -53,7 +53,8 @@ const fixtureAudienceKey = 'soty.qa.one-field.audiences.v1';
 const profileReceipts = new Map<string, { body: string; receipt: Record<string, unknown> }>();
 const publicationReceipts = new Map<string, { body: string; result: Record<string, unknown> }>();
 const fixturePublications = new Map<string, { audience: FixtureAudience | null; policyEpoch: number; launchPolicy: 'restricted' | 'anyone'; listed: boolean; activeDomainIds: string[]; activeTargetRevision: number }>();
-for (const app of apps) fixturePublications.set(app.appId, { audience: 'private', policyEpoch: 1, launchPolicy: 'restricted', listed: false, activeDomainIds: [], activeTargetRevision: 1 });
+const initialPublication = () => ({ audience: 'private' as const, policyEpoch: 1, launchPolicy: 'restricted' as const, listed: false, activeDomainIds: [], activeTargetRevision: 1 });
+for (const app of apps) fixturePublications.set(app.appId, initialPublication());
 if (oneFieldFixture) {
     try {
         const raw = localStorage.getItem(fixtureAudienceKey);
@@ -134,6 +135,7 @@ try {
 } catch { /* The explicit development specimen has no production storage. */ }
 const addRegisteredProjection = (value: FixtureRegistration): void => {
     apps.push({ appId: value.appId, name: value.name, coverKey: 'notes', symbol: 'list', status: 'ready', ownerAccountId: self.profileId });
+    fixturePublications.set(value.appId, initialPublication());
 };
 registrations.forEach(addRegisteredProjection);
 // This DEV-only specimen uses the real settings and Access components. Its
@@ -306,16 +308,20 @@ const api: WorldApi = { async request<T>(op: string, args: Record<string, unknow
                 result = { jobs: [], nextCursor: null };
                 break;
             case 'apps.list':
-                result = { apps: apps.map(app => ({ id: app.appId, name: app.name, hostDeviceId: 'qa-notebook', connectorId: 'qa-connector', ownerAccountId: self.profileId, state: 'ready', port: app.name === 'Покупки' ? 5324 : 3000, entryPath: '/', grants: app.grants || { accountIds: [], communityIds: [] } })) };
+                result = { apps: apps.map(app => {
+                    const registered = registrations.find(value => value.appId === app.appId);
+                    return { id: app.appId, name: app.name, hostDeviceId: 'qa-notebook', connectorId: 'qa-connector', ownerAccountId: self.profileId, state: 'ready', port: registered?.port ?? (app.name === 'Покупки' ? 5324 : 3000), entryPath: registered?.entryPath ?? '/', grants: app.grants || { accountIds: [], communityIds: [] } };
+                }) };
                 break;
             case 'apps.inspect': {
                 const app = apps.find(value => value.appId === args.appId);
                 if (!app) throw Object.assign(new Error('Приложение отсутствует в локальном примере'), { code: 'app_not_found' });
+                const registered = registrations.find(value => value.appId === app.appId);
                 result = { schema: 'soty.app-inspection.v1', checkedAt: Date.now(),
                     app: { id: app.appId, name: app.name, state: 'enabled', revision: 1, grants: app.grants || { accountIds: [], communityIds: [] } },
                     addresses: { revision: 1, claimOrigin: null, canonical: null, aliases: [], limits: { perApp: 8, perAccount: 80, usedByApp: 0, usedByAccount: 0 } },
                     publication: oneFieldFixture ? fixturePublications.get(app.appId)! : { policyEpoch: 1, launchPolicy: 'restricted', listed: false, activeDomainIds: [], activeTargetRevision: 1 },
-                    source: { hostDeviceId: 'qa-notebook', connectorId: 'qa-connector', deviceName: 'Мой ноутбук', port: 5324, entryPath: '/', revision: 1, digest: 'a'.repeat(64), profile: 'soty.relay-restricted.v1', observation: { state: 'unknown', observedAt: null, freshUntil: null, evidence: null } },
+                    source: { hostDeviceId: 'qa-notebook', connectorId: 'qa-connector', deviceName: 'Мой ноутбук', port: registered?.port ?? 5324, entryPath: registered?.entryPath ?? '/', revision: 1, digest: 'a'.repeat(64), profile: 'soty.relay-restricted.v1', observation: { state: 'unknown', observedAt: null, freshUntil: null, evidence: null } },
                     actions: { canEdit: app.ownerAccountId === self.profileId, canPublish: oneFieldFixture && app.ownerAccountId === self.profileId, canPreview: false, canReserveName: false } };
                 break;
             }

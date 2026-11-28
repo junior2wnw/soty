@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFile} from 'node:fs/promises';
 import ts from 'typescript';
+import * as launch from './app-launch.mjs';
 
 // The shell bridge executes for real. app-connect-flow.test tests the workflow
 // against real Apps/World SQLite rather than rebuilding its receipts in mocks.
@@ -15,16 +16,22 @@ function fixture({fieldReady=Promise.resolve(),blocked=false,refreshTask,selectT
   let mounted,composerOptions;const selections=[],module={exports:{}},ports={
     './app-connect-dialog':{async mountAppConnectDialog(options){mounted=options;}},
     './canvas-create-dialog':{openCanvasCreateDialog(options){composerOptions=options;return{element:{open:true},focus(){},async selectConnectedApp(id){selections.push(id);if(selectTask)await selectTask.promise;return selectAllowed;},hasUnsavedChanges:()=>true};}},
-    './dom':{el:(tag,className,text)=>({tag,className,textContent:text})},
+    './app-launch.mjs':launch,
+    './dom':{
+      el:(tag,className,text)=>({tag,className,textContent:text,setAttribute(){},append(){}}),
+      textInput:value=>({value,addEventListener(){}}),
+      labeledField:(_label,control)=>control,
+      button:label=>({label}),
+    },
     './dialogs':{errorText:()=> 'Connection failed'},
   };
-  vm.runInNewContext(compiled+'\nexports.Controller=WorldApplication;',{module,exports:module.exports,require:name=>ports[name]||{}});
+  vm.runInNewContext(compiled+'\nexports.Controller=WorldApplication;',{module,exports:module.exports,require:name=>ports[name]||{},URL,location:{origin:'https://shell.example',pathname:'/'}});
   const app=Object.create(module.exports.Controller.prototype),dialogs=[],refreshes=[],ownRefreshes=[],toasts=[],opened=[],focused=[];
   const field={ready:fieldReady,hasUnsavedChanges:()=>blocked,flush:async()=>{if(blocked)throw Error('unsaved work');},async refresh(options){refreshes.push(structuredClone(options));if(refreshTask)await refreshTask.promise;},async refreshOwnApps(){ownRefreshes.push(true);},focusContext:id=>focused.push(id)};
   Object.assign(app,{destroyed:false,deskAccount:'account-A',accountGeneration:1,screenSequence:1,view:'world',query:'query',group:null,appStage:null,dialogs:new Set(),desk:{pinnedApps:[]},unifiedField:field,
     homeQuery:'mine-query',unifiedFieldFilters:{mine:'app',world:'all'},unifiedFieldView:{mineContext:'personal',mineFit:'context'},api:{request(){assert.fail('bridge must delegate the complete connection workflow');}},options:{connectDevice(){}},
     toast:message=>toasts.push(message),loading:label=>({textContent:label}),openApplication:async value=>opened.push(value),openAppFieldPlacement(){assert.fail('a second placement chooser is forbidden');},
-    dialog(title){const value={title,element:{open:true},body:{append(){},replaceChildren(){}},close(){value.element.open=false;}};dialogs.push(value);return value;},
+    dialog(title){const value={title,element:{open:true},body:{children:[],append(...children){this.children.push(...children);},replaceChildren(){}},close(){value.element.open=false;}};dialogs.push(value);return value;},
   });
   app.openAddApp();assert.ok(mounted);
   return{app,field,dialogs,refreshes,ownRefreshes,toasts,opened,focused,selections,get composerOptions(){return composerOptions;},get mounted(){return mounted;},complete:(value=result)=>mounted.onComplete(structuredClone(value))};
@@ -51,7 +58,10 @@ test('device pairing keeps the exact connection child and outer composer availab
 test('connected app stays on the canvas and focuses its persisted context after field readiness',async()=>{
   const ready=deferred(),f=fixture({fieldReady:ready.promise}),finished=f.complete();
   assert.equal(f.dialogs.length,1);assert.equal(f.dialogs[0].element.open,false);assert.equal(f.opened.length,0);assert.equal(f.refreshes.length,0);
-  ready.resolve();await finished;assert.deepEqual(f.refreshes,[{preserveView:true}]);assert.deepEqual(f.focused,['personal']);assert.ok(f.toasts.includes('Приложение на полотне'));assert.equal(f.app.unifiedField,f.field);
+  ready.resolve();await finished;assert.deepEqual(f.refreshes,[{preserveView:true}]);assert.deepEqual(f.focused,['personal']);assert.equal(f.app.unifiedField,f.field);
+  const receipt=f.dialogs.at(-1);
+  assert.equal(receipt.title,'Приложение подключено');
+  assert.ok(receipt.body.children.some(child=>child.value===`https://shell.example/#app/${result.app.id}`&&child.readOnly));
 });
 test('unsaved work stays in place without navigation, replacement or query/filter loss',async()=>{
   const f=fixture({blocked:true});await f.complete();assert.equal(f.opened.length,0);assert.equal(f.app.unifiedField,f.field);assert.deepEqual(f.refreshes,[{preserveView:true}]);

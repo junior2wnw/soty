@@ -1204,6 +1204,11 @@ class WorldApplication {
     if (this.unifiedField) tools.append(item('Вид поля', 'sliders', () => this.unifiedField?.openView()),item('Скрытые объекты','layers',()=>this.unifiedField?.openHiddenObjects()));
     else tools.append(item('На моё поле', 'grid', () => this.navigate('mine')));
     tools.append(item('Поделиться полотном','external',()=>this.openCanvasShare()));
+    const publishGuide = el('a', 'sw-button', 'Разместить приложение');
+    publishGuide.href = '/skills/index.html#publish';
+    publishGuide.target = '_blank';
+    publishGuide.rel = 'noopener noreferrer';
+    tools.append(publishGuide);
     tools.append(item('Подключить по QR','qr',()=>{void this.openConnections();}),item('Интернет', 'world', () => this.openCapability('internet')), this.coreSupportLink());
     const grip = el('button', 'of-sheet-handle'); grip.type = 'button'; grip.setAttribute('aria-label', 'Свернуть меню');
     disposeGrip = bindSheetGripDismiss(grip, () => menu.close(), {
@@ -1585,6 +1590,12 @@ class WorldApplication {
     const fragment = location.hash.slice(1), queryAt = fragment.indexOf('?');
     const [route, id, tab] = (queryAt < 0 ? fragment : fragment.slice(0, queryAt)).split('/');
     const parameters = new URLSearchParams(queryAt < 0 ? '' : fragment.slice(queryAt + 1));
+    if (fragment === 'publish' && this.profile) {
+      history.replaceState({ soty: true }, '', '#mine');
+      this.navigateReady('mine');
+      this.openAddApp();
+      return true;
+    }
     if(route==='space'&&id&&parseCanvasPageRoute(location.hash)===id){
       const requested=location.hash,current=this.accountTask();this.cleanScreen();this.view='mine';this.group=null;this.selected=null;this.root.dataset.field='page';this.activeRoute=requested;
       const destination=readWorkspaceReturn(this.applicationReturn,this.deskAccount);
@@ -3496,7 +3507,39 @@ class WorldApplication {
             else await field.refreshOwnApps();
           } catch { if (visible && sameSpace()) this.toast('Сота сохранена. Полотно пока не обновилось — повторите обновление.', true); return; }
         }
-        if (visible && sameSpace()) this.toast('Приложение на полотне');
+        if (!visible || !sameSpace()) return;
+        const route = formatAppLaunchRoute({ appId: result.app.id, ...(result.entry ? { domainId: result.entry.domainId, path: result.entry.path } : {}) });
+        const scope = result.audience === 'public' ? 'Для всех · в каталоге'
+          : result.audience === 'link' ? 'По ссылке · вне каталога' : result.audience === 'private' ? 'Только вам' : 'Для сообщества';
+        const link = new URL(location.pathname, location.origin);
+        link.hash = route;
+        const address = textInput(link.href, '', 8192);
+        address.readOnly = true;
+        address.addEventListener('focus', () => address.select());
+        const done = this.dialog('Приложение подключено');
+        const copyStatus = el('p', 'sw-muted');
+        copyStatus.setAttribute('role', 'status');
+        const actions = el('div', 'sw-dialog-actions');
+        actions.append(button('Открыть приложение', 'external', 'sw-button-primary', () => {
+          if (!sameSpace() || !done.element.open) return;
+          done.close({ restoreFocus: false });
+          this.writeRoute(route);
+          void this.openRoute();
+        }), button('Скопировать ссылку', 'link', 'sw-button-quiet', () => {
+          if (!sameSpace() || !done.element.open) return;
+          address.focus();
+          const copy = navigator.clipboard?.writeText(link.href);
+          copyStatus.textContent = 'Ссылка выделена. Скопируйте её из поля.';
+          void copy?.then(() => {
+            if (sameSpace() && done.element.open) copyStatus.textContent = 'Ссылка скопирована';
+          }).catch(() => {});
+        }), button('Обложка', 'image', 'sw-button-quiet', () => {
+          if (!sameSpace() || !done.element.open) return;
+          done.close({ restoreFocus: false });
+          this.openCoverEditor('app', result.app.id, result.app.name, undefined, sameSpace);
+        }));
+        done.body.append(el('h3', '', result.app.name), el('p', 'sw-muted', scope),
+          labeledField('Ссылка в Сотах', address), actions, copyStatus);
       },
     }).catch(reason => { if (current()) dialog.body.replaceChildren(el('div', 'sw-error', errorText(reason))); });
   }

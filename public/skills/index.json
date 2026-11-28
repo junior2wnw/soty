@@ -11,10 +11,28 @@
     "references": ["/skills/soty-cover-art/references/runtime.md", "/skills/soty-cover-art/references/operator.md"]
   }, {
     "name": "soty-app-deploy",
-    "version": "2026-10-25",
+    "version": "2026-11-29",
     "title": "Разместить приложение в Сотах",
-    "description": "Рабочий адрес, доступ, проверенный вход, сохранение данных и откат по действующим возможностям платформы",
+    "description": "Подключить готовое приложение с компьютера владельца и получить проверенную ссылку",
     "entrypoint": "/skills/soty-app-deploy/SKILL.md",
+    "workflow": {
+      "guide": "/skills/index.html#publish",
+      "open": "/#publish",
+      "questions": [
+        {
+          "id": "audience",
+          "ask": "Кому открыть приложение?",
+          "default": "private",
+          "options": {"private": "Только мне", "link": "Любому по ссылке", "public": "Всем в каталоге Сот"}
+        },
+        {
+          "id": "cover",
+          "ask": "Какую обложку поставить?",
+          "default": "keep",
+          "options": {"keep": "Оставить как есть", "existing": "Взять готовую из проекта", "generate": "Сгенерировать"}
+        }
+      ]
+    },
     "references": [
       "/skills/soty-app-deploy/references/authentication.md",
       "/skills/soty-app-deploy/references/capacity.md",

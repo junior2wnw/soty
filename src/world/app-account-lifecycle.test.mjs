@@ -164,7 +164,7 @@ test('ElementPort inline styles retain values across CSS names and camelCase wit
 
 function fixture({ initial = 'account-A', hash = '#mine', coarse = false } = {}) {
   const draftDisk=createTestChatDraftDisk();
-  const module = { exports: {} }, location = { hash, href: `https://shell.example/${hash}`, origin: 'https://shell.example' };
+  const module = { exports: {} }, location = { hash, href: `https://shell.example/${hash}`, origin: 'https://shell.example', pathname: '/' };
   const document = { activeElement: null, visibilityState: 'visible', addEventListener() {}, removeEventListener() {} };
   const timers = new Map(), intervals = new Map(); let timerId = 0;
   const view = Object.assign(new EventTarget(), { location, document, Node: ElementPort, Event, crypto, btoa, performance,
@@ -680,12 +680,12 @@ test('actual app onboarding pins A at dispatch and ignores a late success after 
   assert.equal(f.app.lastToast, undefined); assert.equal(f.personalFrames.length, 0); assert.equal(dialog.element.open, false);assert.equal(f.appConnectPlacements.length,0);
 });
 
-test('successful manual connection places its actual app on the field without a second chooser or navigation', async () => {
+test('successful manual connection shows the actual app link after durable placement without navigating', async () => {
   const f = fixture(), appId = 'app-11111111111111111111111111111111'; let opened;
   f.app.api = { request(op) {
     if (op === 'apps.devices') return Promise.resolve({ devices: [{ claimed: true, online: true, hostDeviceId: 'host-A', connectorId: 'connector-A', name: 'A device' }] });
     if(op==='apps.register')return Promise.resolve({app:{id:appId,name:'Synthetic project'}});
-    assert.equal(op,'apps.inspect');return Promise.resolve({schema:'soty.app-inspection.v1',app:{id:appId,name:'Synthetic project',state:'enabled'},source:{hostDeviceId:'host-A',connectorId:'connector-A',port:3000,entryPath:'/'},publication:{audience:'private',launchPolicy:'restricted',listed:false,activeDomainIds:[]}});
+    assert.equal(op,'apps.inspect');return Promise.resolve({schema:'soty.app-inspection.v1',app:{id:appId,name:'Synthetic project',state:'enabled'},addresses:{aliases:[],canonical:null},source:{hostDeviceId:'host-A',connectorId:'connector-A',port:3000,entryPath:'/'},publication:{audience:'private',launchPolicy:'restricted',listed:false,activeDomainIds:[]}});
   } };
   f.app.openApplication = async app => { opened = app; };
   f.app.openAppFieldPlacement = () => assert.fail('a second placement chooser is forbidden');
@@ -693,6 +693,24 @@ test('successful manual connection places its actual app on the field without a 
   inputs.find(node=>node.getAttribute('aria-label')==='Адрес приложения').value='localhost:3000';inputs.find(node=>node.getAttribute('aria-label')==='Название приложения').value='Synthetic project';form.querySelector('select').value='host-A|connector-A';
   form.listeners.get('submit')({ preventDefault() {} }); await turn();await turn();
   assert.equal(dialog.element.open, false); assert.equal(opened,undefined);assert.equal(f.appConnectPlacements.length,1);assert.equal(f.appConnectPlacements[0].appId,appId);assert.equal(f.appConnectPlacements[0].accountId,'account-A');assert.equal(f.appConnectPlacements[0].contextId,'personal');
+  const completed=f.dialogs.at(-1);
+  assert.notEqual(completed,dialog);
+  assert.equal(completed.body.querySelector('input').value,`https://shell.example/#app/${appId}`);
+  assert.equal(completed.body.querySelector('input').readOnly,true);
+  assert.ok(completed.body.querySelectorAll('button').some(node=>node.textContent==='Обложка'));
+});
+
+test('the bare publication link opens the current account form without registering anything', async () => {
+  const f = fixture({ hash: '#publish' });
+  f.app.profile = { profileId:'account-A' };
+  f.app.navigateReady = view => { assert.equal(view,'mine'); };
+  const calls=[];
+  f.app.api = { async request(op,args) { calls.push({op,args}); return { devices:[] }; } };
+  assert.equal(await f.Controller.prototype.openRoute.call(f.app),true);
+  await turn();
+  assert.equal(f.location.hash,'#mine');
+  assert.equal(f.dialogs.at(-1).element.open,true);
+  assert.deepEqual(calls.map(call=>[call.op,call.args.expectedAccountId]),[['apps.devices','account-A']]);
 });
 
 test('first local identity keeps a visible status while the real profile request is pending', async () => {

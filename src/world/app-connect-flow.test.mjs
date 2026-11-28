@@ -77,8 +77,19 @@ test('schema3 is explicit, old journals round-trip unchanged, and a stale reader
   const [key,text]=bytes[0],future=JSON.parse(text);future.schema=4;disk.values.set(key,JSON.stringify(future));const futureBytes=[...disk.values];
   assert.throws(()=>journal.read(),{code:'app_connect_journal_corrupt'});assert.deepEqual([...disk.values],futureBytes);
 });
-test('public and link choices produce real publication receipts and a shortcut, never just grants',async t=>{
-  const f=await fixture(t);for(const [index,audience]of['public','link'].entries()){const result=await f.create().run({...input,address:`localhost:${3000+index}`,audience});const inspected=f.inspect(result.app.id);assert.equal(inspected.publication.audience,audience);assert.equal(inspected.publication.launchPolicy,'anyone');assert.equal(inspected.publication.listed,audience==='public');assert.equal(inspected.publication.activeDomainIds.length,1);placementProof(f.field(),result.app.id);}
+test('public and link choices return the actual active named entry and durable placement', async t => {
+  const f = await fixture(t);
+  for (const [index, audience] of ['public','link'].entries()) {
+    const result = await f.create().run({...input,address:`localhost:${3000+index}/gallery?q=blue`,audience});
+    const inspected = f.inspect(result.app.id);
+    assert.equal(inspected.publication.audience,audience);
+    assert.equal(inspected.publication.launchPolicy,'anyone');
+    assert.equal(inspected.publication.listed,audience==='public');
+    assert.equal(inspected.publication.activeDomainIds.length,1);
+    const alias = inspected.addresses.aliases.find(value => value.id === inspected.publication.activeDomainIds[0]);
+    assert.deepEqual(result.entry,{domainId:alias.id,origin:alias.origin,path:'/gallery?q=blue'});
+    placementProof(f.field(),result.app.id);
+  }
 });
 test('lost registration ACK is reconciled by real list/inspection, with no second registration',async t=>{
   const f=await fixture(t);f.loseRegistration();await assert.rejects(f.create().run(input),{code:'network_lost_ack'});assert.equal(f.journal().read().appId,undefined);

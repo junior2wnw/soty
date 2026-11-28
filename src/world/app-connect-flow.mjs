@@ -1,4 +1,5 @@
 import { appPublicationArgs, createAppSettingsState, dispatchAppSettingsIntent } from './app-settings-state.mjs';
+import { preferredInspectionEntry } from './app-deployment.mjs';
 
 const fail = code => { throw Object.assign(new Error(code), { code }); };
 const clone = value => structuredClone(value);
@@ -200,7 +201,8 @@ export function createAppConnectFlow({ api, accountId, journal, storage, locks, 
         if(record.intent.resultKind==='selection')return{resultKind:'selection',requestId:record.id,app:{id:record.appId,name:snapshot.app.name},audience:snapshot.publication.audience,publication:snapshot.publication};
         const placement = await place(record); current();
         record = await journal.complete(record, placement.shortcutId); current();
-        return { resultKind:'shortcut',app: { id: record.appId, name: snapshot.app.name }, audience: snapshot.publication.audience, publication: snapshot.publication, ...placement };
+        const entry = preferredInspectionEntry(snapshot);
+        return { resultKind:'shortcut',app: { id: record.appId, name: snapshot.app.name }, audience: snapshot.publication.audience, publication: snapshot.publication, ...(entry ? {entry} : {}), ...placement };
       })();
       const release = () => { flight = null; }; flight.then(release, release); return flight;
     },

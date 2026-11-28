@@ -19,6 +19,11 @@ test('public deploy package is a byte-exact projection of the one canonical skil
   const index = JSON.parse(readFileSync(join(repository, 'public/skills/index.json'))), entry = index.skills.find(skill => skill.name === 'soty-app-deploy');
   assert.equal(entry.entrypoint, '/skills/soty-app-deploy/SKILL.md');
   assert.deepEqual([...entry.references].sort(), deploySkillFiles.filter(name => name.endsWith('.md') && !name.endsWith('/SKILL.md')).map(name => '/' + name).sort());
+  assert.ok(readFileSync(join(repository, 'index.html'), 'utf8').includes(`href="${entry.entrypoint}"`));
+  const guide = readFileSync(join(repository, 'public/skills/index.html'), 'utf8');
+  assert.ok(guide.includes(`href="${entry.workflow.open}"`) && guide.includes('id="publish"'));
+  assert.deepEqual(entry.workflow.questions.map(question => [question.id, question.default]), [['audience', 'private'], ['cover', 'keep']]);
+  assert.deepEqual(Object.keys(entry.workflow.questions[0].options), ['private', 'link', 'public']);
 });
 
 test('sync never changes canonical files; check detects stale public copies and source edits before a build', t => {
