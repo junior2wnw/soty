@@ -2642,7 +2642,7 @@ for (const presentation of ['main', 'widget']) test(`actual ${presentation} stag
   assert.equal(v.launches.length, 1); assert.equal(v.takes(), 0); assert.equal(f.nativeVoiceBridges.length, 1);
   const frame = v.host.querySelector('iframe'); assert.ok(frame);
   assert.equal(frame.allow, 'microphone https://runtime.example; autoplay https://runtime.example');
-  assert.equal(frame.getAttribute('sandbox'), 'allow-scripts allow-forms allow-same-origin allow-downloads');
+  assert.equal(frame.getAttribute('sandbox'), 'allow-scripts allow-forms allow-same-origin allow-downloads allow-pointer-lock');
 });
 for (const transition of ['screen', 'account ABA', 'dispose']) test(`pending voice metadata cannot install or launch after ${transition}`, async t => {
   const f = fixture(), gate = deferred(), v = voiceStageFixture(f, { readNativeVoice: () => gate.promise }); t.after(() => v.stage.dispose());
