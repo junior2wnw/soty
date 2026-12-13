@@ -114,7 +114,7 @@ Runtime source has no imports so the current immutable release bundler can embed
 
 ## Origin and compatibility contract
 
-Production requires wildcard DNS/TLS for the configured app origin. Development supports `http://{appId}.localhost:<port>` without changing OS DNS settings in modern Chromium. Missing origin configuration fails closed. The frontend uses an iframe with `sandbox="allow-scripts allow-forms allow-same-origin"` and `referrerpolicy="no-referrer"`.
+Production requires wildcard DNS/TLS for the configured app origin. Development supports `http://{appId}.localhost:<port>` without changing OS DNS settings in modern Chromium. Missing origin configuration fails closed. The frontend uses an iframe with `sandbox="allow-scripts allow-forms allow-same-origin allow-downloads allow-pointer-lock"` and `referrerpolicy="no-referrer"`. The app gateway and launcher both permit the Pointer Lock API. Apps must request it from a user gesture and handle rejection and loss of focus. Escape returns control to the browser. App-supplied CSP can still restrict capture.
 
 A one-use launch ticket in a URL fragment is exchanged on the app origin for `__Host-soty_app_session` with `HttpOnly; Secure; SameSite=None; Partitioned`. The browser does not need unrestricted third-party cookies. This uses the [CHIPS standard](https://developer.mozilla.org/en-US/docs/Web/Privacy/Guides/Third-party_cookies/Partitioned_cookies), which partitions the session by application host and top-level site. Local Chromium acceptance verified secure cookies on `.localhost`; production always uses HTTPS. Older browsers without partitioned-cookie support are outside this initial browser compatibility claim.
 

@@ -132,12 +132,12 @@ try {
         res.end('<!doctype html><meta charset="utf-8"><title>Соты · Южные ворота Shipping</title>' +
           '<body style="margin:0"><iframe title="Южные ворота Shipping" name="app0" class="shipping" ' +
           'style="position:fixed;inset:0;width:100%;height:100%;border:0" allow="fullscreen" ' +
-          'sandbox="allow-scripts allow-forms allow-same-origin allow-downloads" referrerpolicy="no-referrer" src="' + urls[0] + '"></iframe>');
+          'sandbox="allow-scripts allow-forms allow-same-origin allow-downloads allow-pointer-lock" referrerpolicy="no-referrer" src="' + urls[0] + '"></iframe>');
         return;
       }
       res.end('<!doctype html><meta charset="utf-8"><title>Соты · стенд Unreal</title><h1>Соты · стенд Unreal</h1>' +
         urls.map((url, i) => '<h2>' + (i ? 'Контроль' : 'Проверка Unreal') + '</h2><iframe name="app' + i +
-          '" width="680" height="110" sandbox="allow-scripts allow-forms allow-same-origin allow-downloads" src="' + url + '"></iframe>').join(''));
+          '" width="680" height="110" sandbox="allow-scripts allow-forms allow-same-origin allow-downloads allow-pointer-lock" src="' + url + '"></iframe>').join(''));
       return;
     }
     if (!service.handleRequest(req,res)) res.writeHead(404).end();

@@ -1622,7 +1622,7 @@ export function createAppsService({ dataDir = 'data', databasePath = join(dataDi
       && new URL(nativeOrigin).origin === nativeOrigin, 'app_native_origin_invalid', 403);
     const connect = [...new Set(["'self'", ...(rootWorkspace && nativeOrigin && nativeOrigin !== origin ? [nativeOrigin] : []), ...(execution?.connectSrc ?? [])])].join(' ');
     const images = ["'self'", 'data:', 'blob:', ...(execution?.imgSrc ?? [])].join(' ');
-    res.setHeader('Content-Security-Policy', `default-src 'self'; script-src ${scripts}; style-src 'self' 'unsafe-inline'; img-src ${images}; media-src 'self' blob:${scoped?' data:':''}; connect-src ${connect}; worker-src ${workers}; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'; frame-ancestors ${frameOrigins}; sandbox allow-scripts allow-forms allow-same-origin allow-downloads${scoped?' allow-popups allow-popups-to-escape-sandbox':''}`);
+    res.setHeader('Content-Security-Policy', `default-src 'self'; script-src ${scripts}; style-src 'self' 'unsafe-inline'; img-src ${images}; media-src 'self' blob:${scoped?' data:':''}; connect-src ${connect}; worker-src ${workers}; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none'; frame-ancestors ${frameOrigins}; sandbox allow-scripts allow-forms allow-same-origin allow-downloads allow-pointer-lock${scoped?' allow-popups allow-popups-to-escape-sandbox':''}`);
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=()');
     res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer'); res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Origin-Agent-Cluster', '?1');

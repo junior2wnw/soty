@@ -16,5 +16,5 @@ test('actual admitted selected app HTTP permits RAM audio previews without widen
     assert.match(root, /(?:^|;\s*)script-src 'self' 'unsafe-inline'(?:;|$)/u);
     assert.doesNotMatch(root, /script-src[^;]*(?:data:|blob:|\*)/u);
     assert.match(response.headers['permissions-policy'], /(?:^|,\s*)microphone=\(\)(?:,|$)/u);
-    assert.match(root, /sandbox allow-scripts allow-forms allow-same-origin allow-downloads allow-popups allow-popups-to-escape-sandbox/u);
+    assert.match(root, /sandbox allow-scripts allow-forms allow-same-origin allow-downloads allow-pointer-lock allow-popups allow-popups-to-escape-sandbox/u);
   });

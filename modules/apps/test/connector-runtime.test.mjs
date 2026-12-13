@@ -75,7 +75,7 @@ test('full installed-source runtime binds through exact-Origin local claim and s
   const session = await callHttp(serverPort, '/_soty/session', { host, origin: appOrigin, method: 'POST', body: { ticket: url.hash.slice(1) } });
   assert.equal(session.status, 200); const cookie = session.headers['set-cookie'][0].split(';')[0];
   const home = await callHttp(serverPort, '/', { host, cookie, headers: { Accept: 'text/html' } });
-  assert.equal(home.status, 200); assert.match(home.text, /Покупки/u); assert.match(home.headers['content-security-policy'], /sandbox allow-scripts allow-forms allow-same-origin/u);
+  assert.equal(home.status, 200); assert.match(home.text, /Покупки/u); assert.match(home.headers['content-security-policy'], /sandbox allow-scripts allow-forms allow-same-origin allow-downloads allow-pointer-lock(?:;|$)/u);
   assert.equal(home.headers['x-frame-options'], undefined, 'main shell DENY must not leak into app gateway');
   const post = await callHttp(serverPort, '/api/items', { host, cookie, origin: appOrigin, method: 'POST', body: { text: 'Full runtime item' } });
   assert.equal(post.status, 200); assert.ok(post.json.some(item => item.text === 'Full runtime item'));
