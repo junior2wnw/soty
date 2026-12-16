@@ -1,0 +1,21 @@
+# Inside forward_auth for a shared workspace@2 origin. Argument: Root loopback port.
+@soty_workspace_denied status 401 403
+handle_response @soty_workspace_denied {
+    @soty_workspace_document {
+        method GET
+        header Sec-Fetch-Dest document
+        header Sec-Fetch-Mode navigate
+        header Accept *text/html*
+        not header Upgrade *
+        not header X-Soty-Frame *
+        not header Origin *
+        expression `{http.request.orig_uri} in ['/', '/embed']`
+    }
+    route {
+        # Root resolves the current admitted entry. The original refusal is the fallback.
+        reverse_proxy @soty_workspace_document 127.0.0.1:{args[0]} {
+            rewrite /embed
+        }
+        copy_response
+    }
+}
