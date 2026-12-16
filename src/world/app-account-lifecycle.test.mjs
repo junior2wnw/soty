@@ -953,7 +953,8 @@ function entryTransport(f, model, calls, denyLaunch = () => false) {
     if(op==='apps.scoped.context'){
       const value=selected.get(args.handle),fresh=model.launchMetadata?.()??{runtimeProfile:model.runtimeProfile,sourceProfile:model.sourceProfile};
       if(!value||fresh.runtimeProfile!==value.runtimeProfile||JSON.stringify(fresh.sourceProfile)!==JSON.stringify(value.source))throw failure('scoped_embed_source_changed');
-      return{ready:true,appId:args.appId,scopedSource:value.source,target:{revision:1,digest:'b'.repeat(64)},expiresAt:Date.now()+120000};
+      return{ready:true,appId:args.appId,scopedSource:value.source,target:{revision:1,digest:'b'.repeat(64)},expiresAt:Date.now()+120000,
+        ...(model.sourceSession ? { sourceSession: model.sourceSession } : {})};
     }
     if (op === 'apps.launch' && denyLaunch(args)) throw failure('app_scoped_admission_required');
     const entry = model.entry(args);
@@ -3538,6 +3539,31 @@ test('retained main actual Stage renews its hidden ordinary lease without restor
   const f=await hostSessionStage(t,{retained:true}),frame=f.app.main.querySelector('iframe'),window=frame.contentWindow;f.hide();
   const renewing=f.stage.renewHostSession('reset');await turn();const carrier=f.app.main.querySelector('.sa-host-session-carrier');assert.ok(carrier,'Hidden owned lifetime must still read/renew its full bound lease');
   f.verify();f.wakeup(carrier);assert.equal(await renewing,true);assert.equal(f.location.hash,'#mine');assert.equal(f.app.main.querySelector('iframe'),frame);assert.equal(frame.contentWindow,window);assert.equal(f.launches(),1);
+});
+
+test('a confirmed main app can receive initial focus only in the idle foreground shell', async t => {
+  for (const mode of ['idle', 'unconfirmed', 'typing', 'hidden', 'background', 'retired']) {
+    const f = retainedMainFixture(t);
+    f.model.runtimeProfile = 'soty.selected-human-embed.v2';
+    f.model.sourceProfile = HIVE_SELECTED_SOURCE;
+    if (mode !== 'unconfirmed') f.model.sourceSession = { ready: true, accessExpiresAt: Date.now()+60000, sessionExpiresAt: Date.now()+60000 };
+    // The production adapter binds raw Stage reads to the active account.
+    const request = f.app.api.request;
+    f.app.api.request = (op, args) => request(op, { expectedAccountId: f.app.deskAccount, ...args });
+    await f.open();
+    const frame = appSurface(f).querySelector('iframe'), doc = frame.ownerDocument;
+    doc.hasFocus = () => mode !== 'background';
+    doc.visibilityState = mode === 'hidden' ? 'hidden' : 'visible';
+    doc.body = f.makeElement('body');
+    if (mode === 'retired') { f.captured[0].onBack(); await turn(); }
+    const previous = doc.activeElement = mode === 'typing' ? f.makeElement('input') : doc.body;
+    frame.emit('load'); await turn();
+    assert.ok(f.calls.some(call => call.op === 'apps.scoped.context'));
+    assert.ok(doc.activeElement === (mode === 'idle' ? frame : previous), mode);
+    const next = doc.activeElement = f.makeElement('button');
+    frame.emit('load'); await turn();
+    assert.ok(doc.activeElement === next);
+  }
 });
 
 test('retained main real launcher-derived scoped captures resume by stable slot/handle/pin rather than DTO identity',async t=>{

@@ -147,6 +147,13 @@ export function mountFieldGlass(root:HTMLElement,options:FieldGlassOptions={}):F
         backgroundKey=background||backgroundFor(root);
         candidate=OpticalGlass.create({root,canvas,background:backgroundKey,dprCap:FIELD_GLASS_BUDGET.dprCap,fpsCap:60});scene=candidate;
         if(!candidate.gl){fallback('webgl2-unavailable');return;}
+        // Software WebGL can block app launch for seconds per frame. Keep the
+        // existing DOM cards on these renderers, even when WebGL2 is available.
+        const info = candidate.gl.getExtension?.('WEBGL_debug_renderer_info');
+        if (info && /SwiftShader|llvmpipe|softpipe|Microsoft Basic Render Driver|Software Rasterizer/i.test(
+          candidate.gl.getParameter(info.UNMASKED_RENDERER_WEBGL))) {
+          fallback('software-renderer');return;
+        }
         sync();
         const startup=candidate.start();starting=startup;
         try{await startup;}finally{if(starting===startup)starting=null;}

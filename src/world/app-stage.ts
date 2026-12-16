@@ -733,7 +733,7 @@ export function mountAppStage(host: HTMLElement, options: AppStageOptions): AppS
     displayEpoch++; releaseRuntimeDisplay?.(); releaseRuntimeDisplay = null;
     runtime.setAttribute('aria-busy', 'false');
   }
-  function watchRuntimeDisplay(frame: HTMLIFrameElement): void {
+  function watchRuntimeDisplay(frame: HTMLIFrameElement, firstOpen: boolean): void {
     const epoch = displayEpoch, binding = launcher.scopedCapture(), source = captureSourcePin(binding?.source), entry = launcher.entry();
     const live = () => current() && epoch === displayEpoch && runtime.querySelector('iframe') === frame;
     const sameSlot = () => {
@@ -770,6 +770,14 @@ export function mountAppStage(host: HTMLElement, options: AppStageOptions): AppS
       isCurrent: live, readiness, managedHost: Boolean(launcher.hostSession()), onChange: state => {
       if (!live()) return;
       runtime.setAttribute('aria-busy', String(state.busy));
+      // Some editors stay read-only until their document has foreground focus.
+      // Hand off only an idle shell on the first confirmed main launch.
+      const doc = frame.ownerDocument;
+      if (state.phase === 'ready' && firstOpen && options.isPresented && presented() && !intent.presentation
+        && doc.visibilityState === 'visible' && doc.hasFocus?.() && doc.activeElement === doc.body
+        && !frame.closest('[inert]') && frame.getClientRects().length) {
+        frame.focus({ preventScroll: true });
+      }
       // Other account/renewal errors own their message and are never erased by
       // a late transport event. All copy here is finite and contains no URL.
       if (!message.textContent || messageOwner === 'runtime') {
@@ -818,10 +826,10 @@ export function mountAppStage(host: HTMLElement, options: AppStageOptions): AppS
       if (!alive()) return;
     }
     saved?.setEntryVerified(false);
-    const diagnosticCold = !runtimeStarted && !automatic && options.presentation !== 'widget';
+    const firstOpen = !runtimeStarted && !automatic && options.presentation !== 'widget';
     resetRuntimeDisplay();
     if (diagnosticManual && !automatic && options.presentation !== 'widget') runtimeTrace.beginManual();
-    else if (diagnosticCold) runtimeTrace.beginReload();
+    else if (firstOpen) runtimeTrace.beginReload();
     entryRecoveryEpoch++; entryRecoveryPending = false; currentEntryRetry.disabled = false; currentEntryRetry.hidden = true;
     runtimeStarted = true; runtimePending = true; refresh.disabled = true; recoveryRetry.disabled = true;
     externalAvailability = voiceResolved ? 'unknown' : 'available'; external.hidden = voiceResolved;
@@ -870,7 +878,7 @@ export function mountAppStage(host: HTMLElement, options: AppStageOptions): AppS
       checkExternalAvailability();
       frameGeneration++;lastRuntimeLaunchAt=Date.now();
       if(!isScopedRuntimeProfile(launcher.runtimeProfile()))recovery.bind(frame,{origin:browserOrigin,binding:launcher.binding()});
-      watchRuntimeDisplay(frame);
+      watchRuntimeDisplay(frame, firstOpen);
       if(options.presentation==='widget')widgetContext=createGlassWidgetHost(frame,{origin:browserOrigin,initialMode:widgetMode,view,
         isCurrent:()=>current()&&runtime.querySelector('iframe')===frame,
         onReset:()=>{delete screen.dataset.widgetContext;},

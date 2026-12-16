@@ -16,7 +16,7 @@ function compile(code=source){
   assert.equal(result.diagnostics.length,0);
   return result.outputText.replace(/^import[^\n]*\n/gm,'').replace(/^export /gm,'')+'\nexports.mount=mountFieldGlass;exports.hex=FIELD_GLASS_HEX;exports.shape=fieldGlassShape;';
 }
-function harness({code=source,noGL=false,invalidFrame=false,notRunning=false,noOpticalFrame=false,deferStart=false,forced=false,reduced=false,initialOwnership=false}={}){
+function harness({code=source,noGL=false,renderer,invalidFrame=false,notRunning=false,noOpticalFrame=false,deferStart=false,forced=false,reduced=false,initialOwnership=false}={}){
   const scenes=[],frames=new Map(),mutations=[],resizes=[],statuses=[],startGate=deferred();let nextFrame=0;
   class Node{
     constructor(tag='div'){this.tagName=tag;this.children=[];this.parentElement=null;this.attributes=new Map();this.listeners=new Map();this.className='';this.style={setProperty(key,value){this[key]=String(value);},getPropertyValue(key){return this[key]??'';},removeProperty(key){const prior=this[key]??'';delete this[key];return prior;}};this.world={width:208,height:240};this.rect={left:100,top:100,width:208,height:240};
@@ -52,6 +52,10 @@ function harness({code=source,noGL=false,invalidFrame=false,notRunning=false,noO
       async start(){if(deferStart)await startGate.promise;this.allocations++;this.running=!notRunning;this.initialized=!notRunning;return this;},
       stop(){this.running=false;return this;},async setBackground(value){this.backgrounds.push(value);return this;},
       destroy(){if(this.destroyed)return this;this.destroyed=true;this.running=false;this.released+=this.allocations;this.destroys++;return this;}};
+    if (renderer) {
+      scene.gl.getExtension = name => name === 'WEBGL_debug_renderer_info' ? { UNMASKED_RENDERER_WEBGL: 1 } : null;
+      scene.gl.getParameter = param => param === 1 ? renderer : null;
+    }
     scenes.push(scene);return scene;
   }};
   // A VM is a different JS realm; transfer DTOs at this import port, preserving the strict production validator.
@@ -226,6 +230,17 @@ test('light/dark background changes update the existing scene, and runtime motio
   assert.equal(f.scenes.length,1);assert.equal(scene.backgrounds.length,1);assert.match(decodeURIComponent(scene.backgrounds[0]),/rgb\(16, 17, 18\)/);
   f.app.dataset.motion='off';await f.theme();assert.equal(f.root.dataset.fieldGlass,'fallback');assert.equal(scene.destroyed,true);
   f.app.dataset.motion='on';await f.theme();await f.finish();assert.equal(f.scenes.length,2);assert.equal(f.root.dataset.fieldGlass,'webgl');f.handle.dispose();
+});
+
+test('software rasterizers leave the interactive canvas usable without starting the optical passes', async () => {
+  for (const renderer of ['ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)))', 'llvmpipe (LLVM 17)', 'Intel UHD Graphics']) {
+    const f = harness({ renderer }), status = await f.finish();
+    const hardware = renderer.includes('Intel');
+    assert.equal(status.mode, hardware ? 'webgl' : 'fallback');
+    assert.equal(f.scenes[0].allocations, hardware ? 1 : 0);
+    assert.equal(f.scenes[0].destroyed, !hardware);
+    f.handle.dispose();
+  }
 });
 
 for(const preference of ['forced','reduced'])test(`${preference} preference uses an honest static fallback without constructing WebGL`,async()=>{
