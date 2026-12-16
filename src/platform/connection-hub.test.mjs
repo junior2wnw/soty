@@ -122,6 +122,68 @@ test('instant personal entry preserves a cold QR, saved profiles and recovery in
   }
 });
 
+test('direct app entry offers one explicit profile creation and continues to the same target', async t => {
+  const f = fixture(t, { state: fakeState(null, null) });
+  const initialInput = `${ORIGIN}/#launch/app-${'a'.repeat(32)}/dom_${'b'.repeat(32)}?path=%2Fembed`;
+  const ready = f.ensure({ instantPersonal: true, initialInput });
+  await tick();
+  assert.equal(f.calls.bootstrap, 0);
+  assert.equal(f.input().hidden, true);
+  assert.equal(descendants(f.host).filter(node => node.textContent === 'Открыть мой профиль' && !node.hidden).length, 1);
+  f.find('Создать профиль и открыть приложение').click();
+  const result = await ready;
+  assert.equal(f.calls.bootstrap, 1);
+  assert.equal(result.state.accountId, 'acct_created');
+  assert.equal(result.intent.kind, 'application');
+  assert.equal(result.intent.launch.route, initialInput.split('#')[1]);
+});
+
+test('cancelling a direct app restores the link and scanner controls without creating a profile', async t => {
+  const f = fixture(t, { state: fakeState(null, null) });
+  const controller = new AbortController();
+  const ready = f.ensure({ initialInput: `${ORIGIN}/#app/app-${'a'.repeat(32)}`, signal: controller.signal });
+  await tick();
+  f.find('Отмена').click();
+  assert.equal(f.input().hidden, false);
+  assert.equal(f.find('Открыть ссылку').hidden, false);
+  assert.equal(f.find('Создать новый профиль').hidden, false);
+  assert.equal(f.calls.bootstrap, 0);
+  controller.abort();
+  await assert.rejects(ready);
+});
+
+test('create and open never hands the app to a different device observed during bootstrap', async t => {
+  let state = fakeState(null, null);
+  const f = fixture(t, { client: {
+    getLocalState: async () => state,
+    bootstrap: async () => {
+      state = fakeState('acct_created', 'dev_other');
+      return { accountId: 'acct_created', deviceId: 'dev_created' };
+    },
+  } });
+  const controller = new AbortController();
+  const ready = f.ensure({ initialInput: `${ORIGIN}/#app/app-${'a'.repeat(32)}`, signal: controller.signal });
+  await tick();
+  f.find('Создать профиль и открыть приложение').click();
+  await tick();
+  controller.abort();
+  await assert.rejects(ready);
+});
+
+test('an app invitation still needs its own continuation after profile creation', async t => {
+  const f = fixture(t, { state: fakeState(null, null) });
+  const initialInput = `${ORIGIN}/#app/app-${'a'.repeat(32)}?invitation=${'b'.repeat(64)}`;
+  const ready = f.ensure({ instantPersonal: true, initialInput });
+  let opened = false;
+  void ready.then(() => { opened = true; });
+  await tick();
+  f.find('Создать новый профиль').click();
+  await tick();
+  assert.equal(opened, false);
+  f.find('Продолжить').click();
+  assert.equal((await ready).intent.launch.takeInvitation(), 'b'.repeat(64));
+});
+
 test('a new device opens its automatically saved account without an entry screen or a click', async t => {
   const f = fixture(t, { state: fakeState(null, null) });
   const ready = f.ensure({ instantPersonal: true, initialInput: ORIGIN + '/#mine' }); await until(() => f.calls.bootstrap === 1);

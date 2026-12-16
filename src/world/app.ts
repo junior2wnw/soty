@@ -102,7 +102,7 @@ interface ConversationPresentation {
 }
 
 export type ContactMessageTarget = Pick<DirectoryContact, 'peerAccountId' | 'relationshipId' | 'label'>;
-export interface WorldAppHandle { destroy(): void; refresh(): Promise<void>; editProfile(): void;
+export interface WorldAppHandle { destroy(): void; refresh(options?: { pendingApplication: () => boolean }): Promise<void>; editProfile(): void;
   prepareAccountChange():Promise<boolean>;
   liveWatch?():LiveWatch[]; invalidateLive?(options?:{reset:boolean}):Promise<void>;loseAccess?(error:unknown):void;
   supportsDirectMessages(): boolean; openDirectContact(contact: ContactMessageTarget): Promise<void>;
@@ -112,7 +112,7 @@ export interface WorldAppHandle { destroy(): void; refresh(): Promise<void>; edi
 export function mountWorldApp(root: HTMLElement, options: WorldAppOptions): WorldAppHandle {
   const app = new WorldApplication(root, options);
   void app.refresh();
-  return { destroy: () => app.destroy(), refresh: () => app.refresh(), editProfile: () => app.openProfileEditor(),
+  return { destroy: () => app.destroy(), refresh: options => app.refresh(false, options?.pendingApplication), editProfile: () => app.openProfileEditor(),
     prepareAccountChange:()=>app.prepareAccountChange(),
     liveWatch:()=>app.liveWatch(),invalidateLive:options=>app.invalidateLive(options),loseAccess:error=>app.loseAccess(error),
     supportsDirectMessages: () => app.supportsDirectMessages(), openDirectContact: contact => app.openDirectContact(contact),
@@ -716,7 +716,7 @@ class WorldApplication {
     box.append(button('Мой аккаунт','person','sw-button-quiet',()=>this.runHook(()=>this.options.openAccount('recovery'))));this.main.replaceChildren(box);
   }
 
-  async refresh(preserveNote = false): Promise<void> {
+  async refresh(preserveNote = false, pendingApplication?: () => boolean): Promise<void> {
     this.fieldCoverPresenter?.invalidateAll();
     if (this.coverDialog?.element.open && this.coverTargetCurrent && !this.coverTargetCurrent()) this.coverDialog.close({ restoreFocus: false });
     this.avatars.setContext(this.group?.membership?.state === 'active' ? this.group.communityId : undefined);
@@ -787,6 +787,13 @@ class WorldApplication {
       if (sameAccount && (this.appSettingsDialog?.element.open || this.appPlacementDialog?.element.open || this.coverDialog?.element.open)) { this.routeLoaded = true; await settleCommunities(); return; }
       // Recover the authenticated shell after an offline launch without replacing the live editor.
       if (preserveNote && sameAccount && this.notesHandle) { this.routeLoaded = true; await settleCommunities(); return; }
+      // The adapter temporarily owns #mine while it verifies a direct app launch.
+      // A newly mounted field reports unsaved changes until its first read completes.
+      // Mount it on the actual visit to the canvas, keeping the draft guard intact.
+      if (!this.routeLoaded && !this.unifiedField && location.hash === '#mine' && pendingApplication?.()) {
+        await settleCommunities();
+        return;
+      }
       if (!this.routeLoaded || /^#(?:app|launch)(?:\/|\?|$)/u.test(location.hash)) { this.routeLoaded = true; if (await this.openRoute()) { await settleCommunities(); return; } }
       if (this.group) { const opening = this.openGroup(this.group.communityId, this.groupTab); await Promise.all([opening, settleCommunities()]); return; }
       const previousField = this.unifiedField;

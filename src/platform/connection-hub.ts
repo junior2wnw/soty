@@ -95,6 +95,7 @@ export function mountConnectionHub(host: HTMLElement, options: ConnectionHubOpti
   title.hidden = !options.entry;
   const explanation = el('p', 'sw-muted', options.deviceOnly ? 'На втором устройстве выберите «Открыть мои Соты здесь». Отсканируйте его код или вставьте ссылку.'
     : options.entry ? 'Один профиль на всех устройствах. Откройте свой или создайте новый.' : 'Покажите свой QR или откройте присланную ссылку.');
+  const defaultExplanation = explanation.textContent;
   const input = textInput('', options.deviceOnly ? 'Ссылка со второго устройства' : 'Ссылка из сообщения', MAX_CONNECTION_INPUT_BYTES); input.setAttribute('aria-label', 'Ссылка для подключения'); input.autocomplete = 'off';
   const video = el('video', 'ch-video'); video.playsInline = true; video.muted = true; video.hidden = true;
   const tools = el('div', 'ch-actions ch-scan-tools'), accounts = el('div', 'ch-actions');
@@ -102,6 +103,7 @@ export function mountConnectionHub(host: HTMLElement, options: ConnectionHubOpti
   const owner = Object.freeze({});
   let disposed = false, busy = false, decodePending = false, filePending = false, sequence = 0, state: LocalState | null = null, mountedDevice: string | null = null;
   let pending: ConnectionIntent | null = null, platformHandoff: ConnectionHandoff | null = null, settled = false;
+  let directApp: ConnectionIntent | null = null;
   let proceedButton: HTMLButtonElement | null = null;
   let resolveReady!: (value: ConnectionEntryResult) => void, rejectReady!: (reason: unknown) => void;
   const ready = new Promise<ConnectionEntryResult>((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
@@ -122,9 +124,10 @@ export function mountConnectionHub(host: HTMLElement, options: ConnectionHubOpti
     if (!live() || !options.entry && mountedDevice !== null && next.deviceId !== mountedDevice) throw stale();
     state = next; return next;
   };
-  const finish = async (intent: ConnectionIntent | null, ticket = sequence): Promise<void> => {
+  const finish = async (intent: ConnectionIntent | null, ticket = sequence, created?: Pick<LocalState, 'accountId' | 'deviceId'>): Promise<void> => {
     const current = await read(); if (ticket !== sequence) return;
     if (!current.accountId) throw new Error('connection_account_required');
+    if (created && (current.accountId !== created.accountId || current.deviceId !== created.deviceId)) throw stale();
     const expected = current.accountId, device = current.deviceId;
     const confirmed = await read();
     if (confirmed.accountId !== expected || confirmed.deviceId !== device) throw stale();
@@ -171,12 +174,17 @@ export function mountConnectionHub(host: HTMLElement, options: ConnectionHubOpti
   }
   const clearPreview = (): void => {
     sequence++; pending = null; platformHandoff = null; proceedButton = null; preview.hidden = true; preview.replaceChildren();
+    directApp = null; update();
   };
   const previewIntent = (value: string, keepInput = false, fromQr = false): void => {
     const intent = parseConnectionIntent(value, options.origin);
     if (!intent) { note('Это не поддерживаемая ссылка Сот. Проверьте полный адрес.'); return; }
     if (options.deviceOnly && intent.kind !== 'device') { note('Нужен QR или ссылка для входа со второго устройства.'); return; }
-    stopCamera(); sequence++; pending = intent; if (!keepInput) input.value = ''; qrHost.replaceChildren(); update();
+    // Only the original plain app link can share an explicit create-and-open action.
+    // Invites, community contexts, panels and scanned links retain their own confirmation.
+    directApp = options.entry && value === options.initialInput && !keepInput && !fromQr
+      && intent.kind === 'application' && !intent.launch.takeInvitation && !intent.launch.communityId && !intent.launch.presentation ? intent : null;
+    stopCamera(); sequence++; pending = intent; if (!keepInput) input.value = ''; qrHost.replaceChildren();
     let held = intent.kind === 'platform-invitation' ? value.trim() : null;
     platformHandoff = held ? { takePlatformInvitationLink() { const result = held; held = null; return result; } } : null;
     if (fromQr && intent.kind === 'device' && state?.accountId && !options.entry) {
@@ -186,7 +194,8 @@ export function mountConnectionHub(host: HTMLElement, options: ConnectionHubOpti
     }
     const labels = { contact: 'Добавить человека', device: 'Подтвердить своё устройство', 'legacy-room': 'Открыть приглашение в комнату',
       profile: 'Посмотреть профиль', community: 'Открыть комнату', application: 'Открыть приложение', 'platform-invitation': 'Приглашение в Соты' };
-    preview.replaceChildren(el('h2', '', labels[intent.kind]), el('p', '', 'Сначала проверим назначение. Подключение и доступ не выдаются сканированием.'));
+    if (directApp) preview.replaceChildren();
+    else preview.replaceChildren(el('h2', '', labels[intent.kind]), el('p', '', 'Сначала проверим назначение. Подключение и доступ не выдаются сканированием.'));
     const proceed = button(state?.accountId || intent.kind === 'platform-invitation' ? 'Продолжить' : 'Открыть мой профиль', 'next', '', () => { void run(async () => {
       const ticket = sequence, offeredHandoff = platformHandoff;
       const current = await read();
@@ -202,7 +211,8 @@ export function mountConnectionHub(host: HTMLElement, options: ConnectionHubOpti
     const cancel = button('Отмена', 'close', '', () => { clearPreview(); note(''); input.focus();
       // Read-only cold completion must not wait for or be dropped by an older busy Continue.
       if (options.entry && state?.accountId) void finish(null).catch(error => note(friendly(error))); });
-    preview.append(proceed, cancel); preview.hidden = false; if (!keepInput) proceed.focus();
+    preview.append(proceed, cancel); preview.hidden = false; update();
+    if (!keepInput) (proceed.hidden ? existing : proceed).focus();
   };
   const showCard = async (): Promise<void> => {
     clearPreview(); stopCamera(); const ticket = ++sequence, current = await read();
@@ -286,12 +296,27 @@ export function mountConnectionHub(host: HTMLElement, options: ConnectionHubOpti
     stopCamera(); await options.onConnectComputer();
   })(); });
   const create = button('Создать новый профиль', 'plus', '', () => { void run(async () => {
+    const target = directApp, ticket = sequence;
     const before = await read(); if (before.accountId) throw stale();
-    stopCamera(); await options.client.bootstrap('Мои соты'); const after = await read();
+    if (ticket !== sequence) return;
+    stopCamera(); const created = await options.client.bootstrap('Мои соты'); const after = await read();
     if (!after.accountId) throw new Error('connection_account_unconfirmed'); update();
+    if (target && target === pending && ticket === sequence) {
+      if (created.accountId !== after.accountId || created.deviceId !== after.deviceId) throw stale();
+      await finish(target, ticket, created); return;
+    }
     if (pending) note('Профиль открыт. Продолжите выбранное подключение.'); else await finish(null);
   })(); });
   function update(): void {
+    if (options.entry) {
+      title.textContent = directApp ? 'Открыть приложение' : 'Ваши соты';
+      explanation.textContent = !directApp ? defaultExplanation : state?.accountId ? 'Профиль открыт. Теперь можно перейти в приложение.'
+        : 'Откройте свой профиль, чтобы увидеть свои данные. Если вы впервые в Сотах, создайте новый профиль.';
+      const createLabel = directApp ? 'Создать профиль и открыть приложение' : 'Создать новый профиль';
+      if (create.textContent !== createLabel) create.textContent = createLabel;
+      tools.hidden = input.hidden = paste.hidden = Boolean(directApp);
+      if (proceedButton) proceedButton.hidden = Boolean(directApp && !state?.accountId);
+    }
     existing.textContent = state?.accountId ? 'Мой профиль на другом устройстве' : 'Открыть мой профиль';
     if (proceedButton) proceedButton.textContent = state?.accountId || pending?.kind === 'platform-invitation' ? 'Продолжить' : 'Открыть мой профиль';
     create.hidden = !options.entry || !state || Boolean(state.accountId); computer.disabled = !state?.accountId || !options.onConnectComputer;

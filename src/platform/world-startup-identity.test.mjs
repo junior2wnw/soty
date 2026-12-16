@@ -40,7 +40,7 @@ function fixture(t, config = {}) {
     '../world/app': { mountWorldApp(_root, options) {
       const mount = { options, destroyed: 0, href: window.location.href,lost:[] }; mounts.push(mount);
       void options.api.request('fixture.actor');
-      return { async refresh() { if (config.refresh) await config.refresh(mounts.length); }, destroy() { mount.destroyed++; },
+      return { async refresh(options) { if (config.refresh) await config.refresh(mounts.length, options); }, destroy() { mount.destroyed++; },
         loseAccess(error){mount.lost.push(error);},
         async followConnection(intent, navigate, continueIf) {
           if (config.follow) await config.follow();
@@ -160,7 +160,11 @@ test('same actor revision refreshes notifications; closing the page keeps its bi
 
 const appLink = () => `https://shell.example/#app/app-${'a'.repeat(32)}?invitation=${'b'.repeat(64)}`;
 test('normal application URL is neutral at mount and its actual one-use carrier is followed once', async t => {
-  const f = fixture(t, { href: appLink() }); await f.start();
+  let pending;
+  const f = fixture(t, { href: appLink(), refresh: (_, options) => { pending = options?.pendingApplication; } }); await f.start();
+  assert.equal(pending(), true);
+  f.window.location.href = 'https://shell.example/#notes';
+  assert.equal(pending(), false);
   assert.equal(f.mounts[0].href, 'https://shell.example/#mine'); assert.equal(f.follows.length, 1);
   assert.equal(f.follows[0].kind, 'application'); assert.equal(f.follows[0].launch.takeInvitation(), 'b'.repeat(64));
   assert.equal(f.follows[0].launch.takeInvitation(), null); assert.deepEqual(f.navigationCalls, []);

@@ -2563,6 +2563,30 @@ test('review F3 a stale direct get cannot revert a newer preference with the sam
   assert.equal(target.preferences.pinned, true);
 });
 
+test('a pending app opens before the temporary mine route can mount a loading field', async () => {
+  const f = fixture({ hash: '#mine' }), opened = [];
+  f.app.routeLoaded = false;
+  f.app.openRoute = async () => {
+    f.app.unifiedField = { hasUnsavedChanges: () => true };
+    return true;
+  };
+  f.app.chatDrafts = { hasVolatile: () => false };
+  f.app.flushScreen = async () => {};
+  f.app.screenHasUnsavedChanges = () => !!f.app.unifiedField?.hasUnsavedChanges();
+  f.app.openApplication = async (_, intent) => opened.push(intent);
+  const launch = appLaunch.parseAppLaunchRoute(`#app/app-${'a'.repeat(32)}`);
+  const pending = () => true;
+  await f.app.refresh(false, pending);
+  await f.app.followConnection({ kind: 'application', launch }, undefined, pending);
+  assert.deepEqual(opened, [launch]);
+  assert.equal(f.app.homeStatus.communities, 'ready');
+  // A real visit to the canvas must still mount it and protect its drafts.
+  await f.app.refresh(false, () => false);
+  assert.ok(f.app.unifiedField);
+  await assert.rejects(f.app.followConnection({ kind: 'application', launch }), /Сохраните/u);
+  assert.equal(opened.length, 1);
+});
+
 test('actual QR application handoff preserves the one-use launch object after the draft fence', async () => {
   const f = fixture(), opened = [];
   f.app.chatDrafts = { hasVolatile: () => false };

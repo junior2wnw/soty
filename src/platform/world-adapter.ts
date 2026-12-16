@@ -448,7 +448,7 @@ export async function startWorld(root: HTMLElement, dependencies: { callLifecycl
     const cancelled = () => entryStatus(entryScopeChanged ? 'profile_changed' : 'route_changed');
     if (!pending()) { cancelled(); return; }
     try {
-      await entryWorld.refresh();
+      await entryWorld.refresh(ownedConnection.kind === 'application' ? { pendingApplication: pending } : undefined);
       if (!pending()) { cancelled(); return; }
       if (ownedConnection.kind === 'contact' || ownedConnection.kind === 'device') await openAccount('people', ownedConnection);
       else await entryWorld.followConnection(ownedConnection, undefined, pending);
