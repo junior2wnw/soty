@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer, request } from 'node:http';
 import { mkdtemp, copyFile, writeFile, rm } from 'node:fs/promises';
@@ -7,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-test('shared workspace: only a denied top-level document re-enters through Root', {
+test('shared workspace: first and repeated document navigation use the same registered entry', {
   skip: !process.env.SOTY_CADDY_BIN, timeout: 20000,
 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'soty-workspace-entry-'));
@@ -44,7 +45,9 @@ test('shared workspace: only a denied top-level document re-enters through Root'
   const reserve = await listen();
   const port = reserve.address().port;
   await new Promise(resolve => reserve.close(resolve));
-  await copyFile(new URL('./workspace-entry.caddy', import.meta.url), join(dir, 'workspace-entry.caddy'));
+  for (const file of ['workspace-entry.caddy', 'workspace-navigation.caddy']) {
+    await copyFile(new URL('./' + file, import.meta.url), join(dir, file));
+  }
   await writeFile(join(dir, 'Caddyfile'), `{
   admin off
   auto_https off
@@ -52,11 +55,14 @@ test('shared workspace: only a denied top-level document re-enters through Root'
 http://127.0.0.1:${port} {
   bind 127.0.0.1
   route {
-    forward_auth 127.0.0.1:${root.address().port} {
-      uri /_soty/ingress-check?
-      import workspace-entry.caddy ${root.address().port}
+    handle {
+      forward_auth 127.0.0.1:${root.address().port} {
+        uri /_soty/ingress-check?
+        import workspace-entry.caddy ${root.address().port}
+      }
+      import workspace-navigation.caddy ${root.address().port}
+      reverse_proxy 127.0.0.1:${app.address().port}
     }
-    reverse_proxy 127.0.0.1:${app.address().port}
   }
 }`);
   const binary = process.env.SOTY_CADDY_BIN;
@@ -90,7 +96,7 @@ http://127.0.0.1:${port} {
       ['/', {}], ['/', nav, 'HEAD'], ['/', nav, 'POST'], ['/', { ...nav, Accept: 'application/json' }],
       ['/', { ...nav, 'Sec-Fetch-Dest': 'iframe' }], ['/', { ...nav, 'Sec-Fetch-Mode': 'cors' }],
       ['/', { ...nav, Origin: 'https://other.example' }], ['/embed', { ...nav, 'X-Soty-Frame': 'opaque' }],
-      ['/?project=keep'], ['/embed?sotyFrame=keep'], ['/api/projects'], ['/api/embed/callback'], ['/_soty/session'],
+      ['/?native=1'], ['/?project=keep'], ['/embed?sotyFrame=keep'], ['/api/projects'], ['/api/embed/callback'], ['/_soty/session'],
     ]) {
       const result = await get(...args);
       assert.equal(result.status, decision, args[0]);
@@ -102,11 +108,29 @@ http://127.0.0.1:${port} {
   assert.equal((await get('/')).status, 503);
   assert.equal(deliveries, 0);
   decision = 204;
-  for (const path of ['/', '/?project=keep', '/embed?sotyFrame=keep']) {
-    const result = await get(path);
+  launch = 'https://shell.example/#launch/repeated';
+  const page = await get('/');
+  assert.equal(page.status, 200);
+  assert.equal(page.headers['cache-control'], 'no-store');
+  assert.equal(page.headers['referrer-policy'], 'no-referrer');
+  assert.equal(page.headers['set-cookie'], undefined);
+  const script = 'location.replace(location.hash ? "/?native=1" + location.hash : "/embed")';
+  assert.equal(page.body, '<!doctype html><meta charset="utf-8"><script>' + script + '</script>');
+  const digest = createHash('sha256').update(script).digest('base64');
+  assert.ok(page.headers['content-security-policy'].includes("script-src 'sha256-" + digest + "'"));
+  const entry = await get('/embed');
+  assert.equal(entry.status, 302);
+  assert.equal(entry.headers.location, launch);
+  assert.equal(deliveries, 0);
+  assert.equal(recoveries, 5);
+  for (const args of [
+    ['/?native=1'], ['/?project=keep'], ['/embed?sotyFrame=keep'], ['/api/projects'],
+    ['/', {}], ['/', { ...nav, 'Sec-Fetch-Dest': 'iframe' }], ['/', nav, 'POST'],
+  ]) {
+    const result = await get(...args);
     assert.equal(result.status, 200);
-    assert.equal(result.body, path);
+    assert.equal(result.body, args[0]);
   }
-  assert.equal(deliveries, 3);
-  assert.equal(recoveries, 4);
+  assert.equal(deliveries, 7);
+  assert.equal(recoveries, 5);
 });

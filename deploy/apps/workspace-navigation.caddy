@@ -1,0 +1,29 @@
+# Place after forward_auth and before the Native upstream for shared workspace@2.
+# A successful ingress check may belong to a different open workspace tab.
+@soty_workspace_navigation {
+    method GET
+    header Sec-Fetch-Dest document
+    header Sec-Fetch-Mode navigate
+    header Accept *text/html*
+    not header Upgrade *
+    not header X-Soty-Frame *
+    not header Origin *
+    expression `{http.request.orig_uri} in ['/', '/embed']`
+}
+route @soty_workspace_navigation {
+    # URL fragments never reach the server. Keep old fragment links on the
+    # checked Native route and do not forward them to the parent origin.
+    @soty_workspace_home path /
+    route @soty_workspace_home {
+        header {
+            Cache-Control "no-store"
+            Content-Type "text/html; charset=utf-8"
+            Referrer-Policy "no-referrer"
+            Content-Security-Policy "default-src 'none'; script-src 'sha256-9xTdT0VNiZkRebA4CSa0w869CPqRStdzMjXtgeghUqI='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        }
+        respond `<!doctype html><meta charset="utf-8"><script>location.replace(location.hash ? "/?native=1" + location.hash : "/embed")</script>` 200
+    }
+    reverse_proxy 127.0.0.1:{args[0]} {
+        rewrite /embed
+    }
+}
